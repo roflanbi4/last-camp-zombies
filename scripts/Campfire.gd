@@ -46,6 +46,8 @@ func _ready() -> void:
 	add_to_group(CAMPFIRE_GROUP)
 	if _visual != null:
 		_base_visual_position = _visual.position
+	# Мета-бонус HP из GameManager (campfire_hp_lvl) применяется к забегу.
+	max_hp += int(GameManager.get_modifier("campfire_hp_bonus", 0))
 	current_hp = max_hp
 	# Первый hp_changed шлём отложенно: HUD главной сцены успевает подключиться
 	# к сигналу в своём _ready (он выполняется после _ready этого узла).
@@ -92,6 +94,14 @@ func get_hp_ratio() -> float:
 
 func is_destroyed() -> bool:
 	return _is_destroyed
+
+
+## Воскрешение после разрушения (второй шанс за рекламу). ratio: доля max_hp (0.0..1.0).
+func revive(ratio: float) -> void:
+	_is_destroyed = false
+	current_hp = maxi(roundi(float(max_hp) * clampf(ratio, 0.0, 1.0)), 1)
+	modulate = Color.WHITE
+	hp_changed.emit(current_hp, max_hp)
 
 
 ## Мигание и лёгкая тряска визуала при ударе (Tween, без шейдеров).

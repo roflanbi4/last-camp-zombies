@@ -20,6 +20,26 @@ signal gears_changed(gears: int)
 var wood: int = 0
 var scrap: int = 0
 var gears: int = 0
+## Шестерёнки, заработанные только в текущем забеге (для экрана поражения).
+var run_gears: int = 0
+
+## Постоянная мета-прокачка (сохраняется между забегами через YandexSDK).
+## Ключ -> текущий уровень. Цена следующего уровня: META_COST_BASE * (lvl + 1) шестерёнок.
+const META_COST_BASE: int = 20
+const META_SAVE_KEY: String = "meta_upgrades"
+const META_UPGRADE_IDS: Array[String] = [
+	"start_wood_lvl",
+	"campfire_hp_lvl",
+	"global_damage_lvl",
+	"worker_speed_lvl",
+]
+signal meta_upgrades_changed(upgrades: Dictionary)
+var meta_upgrades: Dictionary = {
+	"start_wood_lvl": 0,
+	"campfire_hp_lvl": 0,
+	"global_damage_lvl": 0,
+	"worker_speed_lvl": 0,
+}
 
 ## Ключи модулей (активные предметы из ящиков и карточек).
 const MODULE_GRENADE: String = "grenade_module"
@@ -35,6 +55,8 @@ const DEFAULT_MODIFIERS: Dictionary = {
 	"gather_yield_bonus": 0,
 	"has_grenade_module": false,
 	"has_drone_module": false,
+	"campfire_hp_bonus": 0,
+	"start_wood_bonus": 0,
 }
 
 ## Сигнал о применении карточки улучшения (для логов/HUD).
@@ -55,6 +77,7 @@ func add_resource(res_type: String, amount: int) -> void:
 			scrap += amount
 		RES_GEARS:
 			gears += amount
+			run_gears += amount
 			gears_changed.emit(gears)
 			return
 		_:
@@ -91,6 +114,67 @@ func get_resource(res_type: String) -> int:
 ## Сбрасывает модификаторы забега к базовым значениям (новый забег / после смерти).
 func reset_run_modifiers() -> void:
 	modifiers = DEFAULT_MODIFIERS.duplicate(true)
+	_apply_meta_bonuses()
+
+
+## Переносит мета-бонусы в модификаторы забега.
+## start_wood_lvl -> стартовое дерево (+30 за уровень, выдаётся сразу);
+## campfire_hp_lvl -> campfire_hp_bonus (+50 HP за уровень, читает Campfire.gd);
+## global_damage_lvl -> turret_damage_mult (+10% за уровень);
+## worker_speed_lvl -> worker_speed_mult (+8% за уровень).
+func _apply_meta_bonuses() -> void:
+	var dmg_lvl: int = int(meta_upgrades["global_damage_lvl"])
+	var speed_lvl: int = int(meta_upgrades["worker_speed_lvl"])
+	modifiers["turret_damage_mult"] = float(modifiers["turret_damage_mult"]) * (1.0 + 0.1 * dmg_lvl)
+	modifiers["worker_speed_mult"] = float(modifiers["worker_speed_mult"]) * (1.0 + 0.08 * speed_lvl)
+	modifiers["campfire_hp_bonus"] = int(meta_upgrades["campfire_hp_lvl"]) * 50
+	var start_wood: int = int(meta_upgrades["start_wood_lvl"]) * 30
+	modifiers["start_wood_bonus"] = start_wood
+	add_resource(RES_WOOD, start_wood)
+
+
+## Стоимость следующего уровня улучшения в шестерёнках.
+func get_meta_cost(upgrade_id: String) -> int:
+	return META_COST_BASE * (int(meta_upgrades.get(upgrade_id, 0)) + 1)
+
+
+## Покупка мета-улучшения за шестерёнки. Сохраняет прогресс при успехе.
+func buy_meta_upgrade(upgrade_id: String) -> bool:
+	if not META_UPGRADE_IDS.has(upgrade_id):
+		push_warning("GameManager.buy_meta_upgrade(): неизвестное улучшение '%s'." % upgrade_id)
+		return false
+	var cost: int = get_meta_cost(upgrade_id)
+	if gears < cost:
+		return false
+	gears -= cost
+	meta_upgrades[upgrade_id] = int(meta_upgrades[upgrade_id]) + 1
+	gears_changed.emit(gears)
+	meta_upgrades_changed.emit(meta_upgrades)
+	save_progress()
+	return true
+
+
+## Сохраняет шестерёнки и мета-прокачку через YandexSDK.
+func save_progress() -> void:
+	YandexSDK.save_data({
+		"gears": gears,
+		META_SAVE_KEY: meta_upgrades.duplicate(true),
+	})
+
+
+## Загружает сохранение (вызывать один раз при старте игры).
+func load_progress() -> void:
+	var data: Dictionary = YandexSDK.load_data()
+	# Пустые данные (веб: загрузка асинхронна / сохранения нет) — не сбрасываем текущий прогресс.
+	if data.is_empty():
+		return
+	gears = int(data.get("gears", 0))
+	var saved: Variant = data.get(META_SAVE_KEY, {})
+	if saved is Dictionary:
+		for key in META_UPGRADE_IDS:
+			meta_upgrades[key] = int((saved as Dictionary).get(key, 0))
+	gears_changed.emit(gears)
+	meta_upgrades_changed.emit(meta_upgrades)
 
 
 ## Значение модификатора по ключу (или default_value, если ключа нет).
@@ -145,6 +229,20 @@ func apply_upgrade_card(card_id: String) -> bool:
 ## Проверка, хватает ли wood/scrap, без списания.
 func has_resources(wood_cost: int, scrap_cost: int) -> bool:
 	return wood >= wood_cost and scrap >= scrap_cost
+
+
+func _ready() -> void:
+	# YandexSDK должен стоять в автолоадах раньше GameManager (см. инструкцию).
+	load_progress()
+
+
+## Старт нового забега: обнуляет wood/scrap и применяет мета-бонусы (через reset_run_modifiers).
+func start_new_run() -> void:
+	wood = 0
+	scrap = 0
+	run_gears = 0
+	reset_run_modifiers()
+	resources_changed.emit(wood, scrap)
 
 
 ## Полный сброс прогресса (новая игра / загрузка сейва).

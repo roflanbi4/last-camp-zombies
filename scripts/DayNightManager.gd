@@ -62,6 +62,14 @@ func _process(delta: float) -> void:
 	_advance_time(delta)
 
 
+## Полный сброс цикла к первому дню первой волны (новый забег).
+func reset_cycle() -> void:
+	current_phase = Phase.DAY
+	time_left = DAY_DURATION
+	current_wave = 1
+	_announced = false
+
+
 ## Пропускает текущую фазу и сразу начинает ночь текущей волны (для отладки/скипа).
 func skip_to_night() -> void:
 	if current_phase == Phase.NIGHT:
