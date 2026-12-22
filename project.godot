@@ -14,6 +14,11 @@ config/name="last-camp-zombies"
 config/features=PackedStringArray("4.7", "GL Compatibility")
 config/icon="res://icon.svg"
 
+[autoload]
+
+GameManager="*uid://ceiibcnpwi50f"
+DayNightManager="*uid://d2kdsy75u4ynx"
+
 [display]
 
 window/stretch/mode="canvas_items"
