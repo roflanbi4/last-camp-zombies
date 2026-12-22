@@ -1,0 +1,46 @@
+# Project Rules: Last Campfire / Последний Костер (Godot 4)
+
+## 1. Tech Stack & Skills
+- **Engine:** Godot 4.x (Compatibility / WebGL 2.0 renderer for Yandex Games HTML5 export).
+- **Language:** Strict typed GDScript (`var x: int = 0`, `func foo() -> void:`).
+- **Skills:** Always consult and follow the installed `godot-*` skills in the workspace before generating GDScript or scene structures.
+
+## 2. Core Game Concept & Balance
+- **Genre:** Top-Down Zombie Apocalypse Idle Base Defense + Roguelite ("Последний Костер: Зомби Оборона").
+- **Map Layout:** Circular defense. Central `Campfire` + `StorageZone` + Worker Tent in the middle; inner ring for `Workshop` and turrets; outer perimeter for `Barricade` walls and `ElectricTrap`s; outer wilderness for trees, scrap piles, and daytime loot.
+- **Cycle (105s total):** 60s Day (gather/build/explore) -> 10s Dusk (warning) -> 35s Night (zombie wave).
+- **Resources:** `wood` (trees), `scrap` (metal piles), `gears` (meta-currency from zombies/bosses for main menu upgrades).
+- **Buildings & Defenses:**
+  1. `Barricade`: Perimeter wall (`100 HP` base).
+  2. `MachineGunTurret`: Single-target medium-range turret (`15 DMG`, `1 shot/sec`).
+  3. `FlamethrowerTurret`: Short-range cone AoE fire damage in front of barricades.
+  4. `ElectricTrap`: Ground trap in front of walls; slows zombies by 40% and chains lightning to 3 targets.
+  5. `Workshop`: Support building inside camp; auto-repairs damaged barricades during the Day phase.
+  6. `WorkerTent`: Hires autonomous `wood` or `scrap` workers.
+- **Enemies:** Walker (base), Runner (fast, from Night 3), Spitter (ranged acid, from Night 4), Brute/Boss (high HP, heavy wall damage, every 5th Night).
+- **Roguelite Mechanics:**
+  1. 1-of-3 upgrade cards after surviving a night wave.
+  2. Daytime edge-of-map events: guarded military crates (active player modules like grenades/drones) and rescuable survivors (free workers).
+
+## 3. Physics Layers (Strict)
+Never mix layer numbers. Always reference these exact layers:
+- **Layer 1 (`World`):** Obstacles, walls, barricades.
+- **Layer 2 (`Player`):** Player character (`Player`) and autonomous bots (`Worker`).
+- **Layer 3 (`Resources`):** Trees and scrap piles (`ResourceNode`).
+- **Layer 4 (`Enemies`):** Zombies and bosses.
+- **Layer 5 (`Projectiles`):** Turret and player bullets.
+
+## 4. Planned & Core Architecture
+- `GameManager.gd` (Autoload): Holds global `wood`, `scrap`, `gears`, upgrade multipliers, signals (`resources_changed`), and Yandex SDK save/load logic.
+- `DayNightManager.gd` (Autoload or Main child): Manages the 105s cycle, wave counter, and `day_started`, `dusk_started`, `night_started(wave)` signals.
+- `Player.tscn` / `Player.gd`: `CharacterBody2D` with `GatherArea` (Mask: 3), visual stacked backpack (`backpack: Array[String]`), and `take_resource(res_type: String) -> bool`.
+- `Worker.tscn` / `Worker.gd`: `CharacterBody2D` state machine (`IDLE`, `MOVE_TO_RESOURCE`, `GATHERING`, `MOVE_TO_STORAGE`). Moves directly without heavy `NavigationAgent2D` for Web performance.
+- `ResourceNode.gd`: `StaticBody2D` (Layer 3), added to groups `"wood_node"` or `"scrap_node"`, implements `mine(power: int) -> int`.
+- `StorageZone.gd`: `Area2D` (Group: `"storage"`, Mask: 2), drains `backpack` via `take_resource()` into `GameManager`.
+- `BuildZone.gd`: `Area2D` (Mask: 2), drains required `wood`/`scrap` from `GameManager` while player stands inside, then spawns the target scene.
+
+## 5. Cline Execution & Token-Saving Rules
+- **Do NOT edit `.tscn` or `.tres` files directly** unless explicitly requested; scene binary/text IDs easily break. Instead, write clean `.gd` scripts and give concise step-by-step instructions on which nodes to add in the Godot Editor.
+- **Web Optimization:** Avoid heavy shaders, dynamic `PointLight2D` spam, or complex physics for enemy crowds. Prefer `Timer` nodes, `Tween` for juice/animations, and simple distance checks.
+- **Mobile/Web Ready:** Support both keyboard (`ui_left/right/up/down`) and touch/virtual joystick input. Pause game tree cleanly when ads or tab switches occur.
+- **Code Style:** Keep scripts modular, comment complex math/balance formulas, and never break existing public methods (`mine`, `take_resource`, `add_resource`, `spend_resources`).

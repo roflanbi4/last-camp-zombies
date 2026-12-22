@@ -1,0 +1,280 @@
+class_name Worker
+extends CharacterBody2D
+## Автономный рабочий: собирает ресурсы типа job_type и относит их на склад.
+##
+## Физический слой: 2 (Player) — задаётся в коде.
+## Ходит напрямую, без NavigationAgent2D (экономия для веб-сборки).
+##
+## Конечный автомат: IDLE -> MOVE_TO_RESOURCE -> GATHERING -> MOVE_TO_STORAGE -> IDLE.
+
+## Слой 2 = Player => бит 2.
+const PLAYER_LAYER_BIT: int = 2
+const STORAGE_GROUP: String = "storage"
+const NODE_GROUP_SUFFIX: String = "_node"
+## Геометрия стопки ресурсов за спиной.
+const ICON_SIZE: float = 6.0
+const ICON_STEP: float = 5.0
+const ICON_BASE_Y: float = 0.0
+const WOOD_COLOR: Color = Color(0.541, 0.353, 0.169)
+const SCRAP_COLOR: Color = Color(0.604, 0.639, 0.678)
+
+enum State { IDLE, MOVE_TO_RESOURCE, GATHERING, MOVE_TO_STORAGE }
+
+@export_enum("wood", "scrap") var job_type: String = "wood"
+@export var move_speed: float = 90.0
+@export var gather_interval: float = 0.8
+@export var mine_power: int = 1
+@export var max_capacity: int = 5
+## Дистанция, на которой считаем цель достигнутой.
+@export var arrive_distance: float = 24.0
+## Пауза между поисками цели в IDLE, сек (не сканируем группы каждый кадр).
+@export var idle_retry_time: float = 0.5
+
+var backpack: Array[String] = []
+var state: State = State.IDLE
+
+var _target_resource: ResourceNode = null
+var _target_storage: Node2D = null
+
+var _gather_timer: Timer = null
+var _idle_timer: Timer = null
+var _hit_tween: Tween = null
+
+@onready var _visuals: Node2D = get_node_or_null("Visuals") as Node2D
+@onready var _backpack_anchor: Node2D = get_node_or_null("Visuals/BackpackAnchor") as Node2D
+
+
+func _ready() -> void:
+	collision_layer = PLAYER_LAYER_BIT
+	_gather_timer = _setup_timer("GatherTimer", gather_interval, false, _on_gather_tick)
+	_idle_timer = _setup_timer("IdleTimer", idle_retry_time, true, _on_idle_timeout)
+	_change_state(State.IDLE)
+
+
+func _physics_process(_delta: float) -> void:
+	match state:
+		State.IDLE:
+			_process_idle()
+		State.MOVE_TO_RESOURCE:
+			_process_move_to_resource()
+		State.GATHERING:
+			_process_gathering()
+		State.MOVE_TO_STORAGE:
+			_process_move_to_storage()
+
+
+## Склад забирает ресурсы через этот метод (см. StorageZone.gd).
+func take_resource(res_type: String) -> bool:
+	var index: int = backpack.find(res_type)
+	if index == -1:
+		return false
+	backpack.remove_at(index)
+	_update_backpack_visuals()
+	return true
+
+
+func is_full() -> bool:
+	return backpack.size() >= max_capacity
+
+
+# --- Состояния -------------------------------------------------------------
+
+func _process_idle() -> void:
+	velocity = Vector2.ZERO
+	if backpack.size() >= max_capacity:
+		_change_state(State.MOVE_TO_STORAGE)
+		return
+	# Ждём IdleTimer, чтобы не сканировать группы каждый кадр.
+	if _idle_timer != null and not _idle_timer.is_stopped():
+		return
+	var node: ResourceNode = _find_nearest_resource()
+	if node != null:
+		_target_resource = node
+		_change_state(State.MOVE_TO_RESOURCE)
+	elif _idle_timer != null:
+		_idle_timer.start()
+
+
+func _process_move_to_resource() -> void:
+	if not _is_target_valid():
+		_change_state(State.IDLE)
+		return
+	var target_pos: Vector2 = _target_resource.global_position
+	if global_position.distance_to(target_pos) <= arrive_distance:
+		velocity = Vector2.ZERO
+		_change_state(State.GATHERING)
+		return
+	_move_towards(target_pos)
+
+
+func _process_gathering() -> void:
+	velocity = Vector2.ZERO
+	if not _is_target_valid():
+		_return_or_idle()
+
+
+func _process_move_to_storage() -> void:
+	if _target_storage == null or not is_instance_valid(_target_storage):
+		_target_storage = _find_nearest_storage()
+		if _target_storage == null:
+			_change_state(State.IDLE)
+			return
+	var dist: float = global_position.distance_to(_target_storage.global_position)
+	if dist <= arrive_distance:
+		# Стоим на складе и ждём, пока StorageZone заберёт ресурсы.
+		velocity = Vector2.ZERO
+		if backpack.is_empty():
+			_change_state(State.IDLE)
+		return
+	_move_towards(_target_storage.global_position)
+
+
+# --- События таймеров ------------------------------------------------------
+
+func _on_idle_timeout() -> void:
+	# Ничего не делаем: сам факт остановки таймера разрешает поиск в _process_idle.
+	pass
+
+
+func _on_gather_tick() -> void:
+	if state != State.GATHERING:
+		return
+	if not _is_target_valid():
+		_return_or_idle()
+		return
+	var extracted: int = _target_resource.mine(mine_power)
+	if extracted <= 0:
+		return
+	for _i in extracted:
+		if backpack.size() >= max_capacity:
+			break
+		backpack.append(job_type)
+	_update_backpack_visuals()
+	_play_hit_animation()
+	if backpack.size() >= max_capacity:
+		_change_state(State.MOVE_TO_STORAGE)
+
+
+# --- Помощники -------------------------------------------------------------
+
+func _change_state(new_state: State) -> void:
+	state = new_state
+	match new_state:
+		State.IDLE:
+			_target_resource = null
+			if _gather_timer != null:
+				_gather_timer.stop()
+			if _idle_timer != null:
+				_idle_timer.start()
+		State.MOVE_TO_RESOURCE:
+			if _gather_timer != null:
+				_gather_timer.stop()
+		State.GATHERING:
+			if _gather_timer != null:
+				_gather_timer.start()
+		State.MOVE_TO_STORAGE:
+			if _gather_timer != null:
+				_gather_timer.stop()
+			_target_storage = _find_nearest_storage()
+
+
+## Если есть груз — идём сдавать, иначе возвращаемся в поиск.
+func _return_or_idle() -> void:
+	if backpack.size() > 0:
+		_change_state(State.MOVE_TO_STORAGE)
+	else:
+		_change_state(State.IDLE)
+
+
+func _is_target_valid() -> bool:
+	return (
+		_target_resource != null
+		and is_instance_valid(_target_resource)
+		and _target_resource.is_mineable()
+	)
+
+
+func _move_towards(point: Vector2) -> void:
+	var to_target: Vector2 = point - global_position
+	if to_target.length_squared() > 0.0001:
+		velocity = to_target.normalized() * move_speed
+	else:
+		velocity = Vector2.ZERO
+	move_and_slide()
+
+
+func _find_nearest_resource() -> ResourceNode:
+	var best: ResourceNode = null
+	var best_dist: float = INF
+	for node in get_tree().get_nodes_in_group(job_type + NODE_GROUP_SUFFIX):
+		if node is ResourceNode:
+			var res := node as ResourceNode
+			if not res.is_mineable():
+				continue
+			var d: float = global_position.distance_squared_to(res.global_position)
+			if d < best_dist:
+				best_dist = d
+				best = res
+	return best
+
+
+func _find_nearest_storage() -> Node2D:
+	var best: Node2D = null
+	var best_dist: float = INF
+	for node in get_tree().get_nodes_in_group(STORAGE_GROUP):
+		if node is Node2D:
+			var target := node as Node2D
+			var d: float = global_position.distance_squared_to(target.global_position)
+			if d < best_dist:
+				best_dist = d
+				best = target
+	return best
+
+
+## Лёгкий эффект удара (squash & stretch визуала) без шейдеров.
+func _play_hit_animation() -> void:
+	if _visuals == null or not is_inside_tree():
+		return
+	if _hit_tween != null and _hit_tween.is_valid():
+		_hit_tween.kill()
+	var base_scale: Vector2 = _visuals.scale
+	var squashed: Vector2 = Vector2(base_scale.x * 1.12, base_scale.y * 0.9)
+	_hit_tween = create_tween()
+	_hit_tween.tween_property(_visuals, "scale", squashed, 0.08)
+	_hit_tween.tween_property(_visuals, "scale", base_scale, 0.16)
+
+
+func _update_backpack_visuals() -> void:
+	if _backpack_anchor == null:
+		return
+	for child in _backpack_anchor.get_children():
+		child.queue_free()
+	for i in backpack.size():
+		var icon: Node2D = _make_icon(backpack[i])
+		icon.position = Vector2(0.0, ICON_BASE_Y - float(i) * ICON_STEP)
+		_backpack_anchor.add_child(icon)
+
+
+func _make_icon(res_type: String) -> Node2D:
+	var poly: Polygon2D = Polygon2D.new()
+	var half: float = ICON_SIZE * 0.5
+	poly.polygon = PackedVector2Array([
+		Vector2(-half, -half), Vector2(half, -half),
+		Vector2(half, half), Vector2(-half, half),
+	])
+	poly.color = WOOD_COLOR if res_type == GameManager.RES_WOOD else SCRAP_COLOR
+	return poly
+
+
+## Возвращает Timer с именем node_name: берёт существующий узел или создаёт в коде.
+func _setup_timer(node_name: String, wait: float, one_shot: bool, handler: Callable) -> Timer:
+	var timer: Timer = get_node_or_null(node_name) as Timer
+	if timer == null:
+		timer = Timer.new()
+		timer.name = node_name
+		add_child(timer)
+	timer.wait_time = wait
+	timer.one_shot = one_shot
+	if not timer.timeout.is_connected(handler):
+		timer.timeout.connect(handler)
+	return timer
