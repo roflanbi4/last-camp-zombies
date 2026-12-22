@@ -13,9 +13,11 @@ config_version=5
 config/name="last-camp-zombies"
 config/features=PackedStringArray("4.7", "GL Compatibility")
 config/icon="res://icon.svg"
+run/main_scene="res://scenes/Main.tscn"
 
 [autoload]
 
+YandexSDK="*res://scripts/YandexSDK.gd"
 GameManager="*uid://ceiibcnpwi50f"
 DayNightManager="*uid://d2kdsy75u4ynx"
 
@@ -43,6 +45,7 @@ project/assembly_name="last-camp-zombies"
 
 [rendering]
 
+textures/canvas_textures/default_texture_filter=0
 rendering_device/driver.windows="d3d12"
 renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"

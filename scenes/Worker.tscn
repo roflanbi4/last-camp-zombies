@@ -1,0 +1,23 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" uid="uid://vreei34t16q8" path="res://scripts/Worker.gd" id="1_script"]
+[ext_resource type="Texture2D" uid="uid://5cwqjm6ncbfq" path="res://icon.svg" id="2_icon"]
+
+[sub_resource type="CircleShape2D" id="CircleShape2D_worker"]
+radius = 8.0
+
+[node name="Worker" type="CharacterBody2D"]
+script = ExtResource("1_script")
+
+[node name="Visuals" type="Node2D" parent="."]
+
+[node name="Sprite2D" type="Sprite2D" parent="Visuals"]
+texture = ExtResource("2_icon")
+scale = Vector2(0.12, 0.12)
+modulate = Color(0.4, 0.8, 0.9, 1)
+
+[node name="BackpackAnchor" type="Node2D" parent="Visuals"]
+position = Vector2(0, -8)
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="."]
+shape = SubResource("CircleShape2D_worker")

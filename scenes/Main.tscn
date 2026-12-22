@@ -1,0 +1,132 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" uid="uid://d0s4luciiqng8" path="res://scripts/WaveSpawner.gd" id="1_wave"]
+[ext_resource type="Script" uid="uid://cjvq35xtvib37" path="res://scripts/DayEventSpawner.gd" id="2_event"]
+[ext_resource type="Script" uid="uid://g60g0sdbhomg" path="res://scripts/GameHUD.gd" id="3_hud"]
+[ext_resource type="Script" uid="uid://cdfbkcnpsi77h" path="res://scripts/UpgradeCardUI.gd" id="4_upgrade"]
+[ext_resource type="Script" uid="uid://bbv6jdgynd2xg" path="res://scripts/MainMenuUI.gd" id="5_menu"]
+[ext_resource type="Script" uid="uid://crp04semrnmdn" path="res://scripts/GameOverUI.gd" id="6_gameover"]
+[ext_resource type="PackedScene" path="res://scenes/Campfire.tscn" id="7_campfire"]
+[ext_resource type="PackedScene" path="res://scenes/StorageZone.tscn" id="8_storage"]
+[ext_resource type="PackedScene" path="res://scenes/Player.tscn" id="9_player"]
+[ext_resource type="PackedScene" path="res://scenes/ResourceNode.tscn" id="10_resource"]
+[ext_resource type="PackedScene" path="res://scenes/BuildZone.tscn" id="11_build"]
+[ext_resource type="PackedScene" path="res://scenes/Worker.tscn" id="12_worker"]
+[ext_resource type="PackedScene" path="res://scenes/Zombie.tscn" id="13_zombie"]
+[ext_resource type="PackedScene" path="res://scenes/LootCrate.tscn" id="14_crate"]
+[ext_resource type="PackedScene" path="res://scenes/RescuableSurvivor.tscn" id="15_survivor"]
+[ext_resource type="PackedScene" path="res://scenes/Barricade.tscn" id="16_barricade"]
+[ext_resource type="PackedScene" path="res://scenes/MachineGunTurret.tscn" id="17_mg"]
+[ext_resource type="PackedScene" path="res://scenes/FlamethrowerTurret.tscn" id="18_flame"]
+[ext_resource type="PackedScene" path="res://scenes/ElectricTrap.tscn" id="19_trap"]
+[ext_resource type="PackedScene" path="res://scenes/Workshop.tscn" id="20_workshop"]
+
+[node name="Main" type="Node2D"]
+
+[node name="Campfire" parent="." instance=ExtResource("7_campfire")]
+position = Vector2(0, 0)
+
+[node name="StorageZone" parent="." instance=ExtResource("8_storage")]
+position = Vector2(-110, 0)
+
+[node name="Player" parent="." instance=ExtResource("9_player")]
+position = Vector2(50, 40)
+
+[node name="WoodNode1" parent="." instance=ExtResource("10_resource")]
+position = Vector2(-220, -130)
+resource_type = "wood"
+
+[node name="WoodNode2" parent="." instance=ExtResource("10_resource")]
+position = Vector2(-250, 30)
+resource_type = "wood"
+
+[node name="WoodNode3" parent="." instance=ExtResource("10_resource")]
+position = Vector2(200, 120)
+resource_type = "wood"
+
+[node name="WoodNode4" parent="." instance=ExtResource("10_resource")]
+position = Vector2(230, -20)
+resource_type = "wood"
+
+[node name="ScrapNode1" parent="." instance=ExtResource("10_resource")]
+position = Vector2(-170, 190)
+resource_type = "scrap"
+
+[node name="ScrapNode2" parent="." instance=ExtResource("10_resource")]
+position = Vector2(150, -230)
+resource_type = "scrap"
+
+[node name="ScrapNode3" parent="." instance=ExtResource("10_resource")]
+position = Vector2(-40, 240)
+resource_type = "scrap"
+
+[node name="BuildBarricade" parent="." instance=ExtResource("11_build")]
+position = Vector2(0, -180)
+building_name = "barricade"
+base_wood_cost = 10
+base_scrap_cost = 0
+target_scene = ExtResource("16_barricade")
+is_one_time = true
+
+[node name="BuildMachineGun" parent="." instance=ExtResource("11_build")]
+position = Vector2(-60, -100)
+building_name = "machinegun"
+base_wood_cost = 20
+base_scrap_cost = 10
+target_scene = ExtResource("17_mg")
+is_one_time = true
+
+[node name="BuildFlamethrower" parent="." instance=ExtResource("11_build")]
+position = Vector2(60, -130)
+building_name = "flamethrower"
+base_wood_cost = 20
+base_scrap_cost = 15
+target_scene = ExtResource("18_flame")
+is_one_time = true
+
+[node name="BuildElectricTrap" parent="." instance=ExtResource("11_build")]
+position = Vector2(160, -40)
+building_name = "trap"
+base_wood_cost = 15
+base_scrap_cost = 5
+target_scene = ExtResource("19_trap")
+is_one_time = true
+
+[node name="BuildWorkshop" parent="." instance=ExtResource("11_build")]
+position = Vector2(120, -70)
+building_name = "workshop"
+base_wood_cost = 25
+base_scrap_cost = 10
+target_scene = ExtResource("20_workshop")
+is_one_time = true
+
+[node name="BuildWorkerTent" parent="." instance=ExtResource("11_build")]
+position = Vector2(-40, 110)
+building_name = "worker"
+base_wood_cost = 20
+base_scrap_cost = 0
+cost_multiplier = 1.25
+target_scene = ExtResource("12_worker")
+is_one_time = false
+
+[node name="WaveSpawner" type="Node2D" parent="."]
+script = ExtResource("1_wave")
+zombie_scene = ExtResource("13_zombie")
+
+[node name="DayEventSpawner" type="Node2D" parent="."]
+script = ExtResource("2_event")
+loot_crate_scene = ExtResource("14_crate")
+survivor_scene = ExtResource("15_survivor")
+zombie_scene = ExtResource("13_zombie")
+
+[node name="GameHUD" type="CanvasLayer" parent="."]
+script = ExtResource("3_hud")
+
+[node name="UpgradeCardUI" type="CanvasLayer" parent="."]
+script = ExtResource("4_upgrade")
+
+[node name="MainMenuUI" type="CanvasLayer" parent="."]
+script = ExtResource("5_menu")
+
+[node name="GameOverUI" type="CanvasLayer" parent="."]
+script = ExtResource("6_gameover")
