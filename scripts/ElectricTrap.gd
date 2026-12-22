@@ -1,0 +1,134 @@
+class_name ElectricTrap
+extends Area2D
+## Наземная электрическая ловушка перед стенами лагеря.
+##
+## Маска: слой 4 (Enemies) => бит 8 — реагируем только на зомби.
+## Слой коллизии = 0: ловушка только «слушает», сама не блокирует движение.
+## Эффекты:
+##   * замедляет всех зомби внутри зоны на SLOW_FACTOR (set_slow(0.4));
+##   * по Timer бьёт цепной молнией до CHAIN_TARGETS врагов по CHAIN_DAMAGE.
+## Опциональный визуальный узел: "Lightning" (Line2D) — рисует разряды.
+
+## Маска: слой 4 = Enemies => битовое значение 8.
+const ENEMIES_LAYER_BIT: int = 8
+const ENEMIES_GROUP: String = "enemies"
+
+## Доля замедления для зомби внутри зоны (0.4 = -40% скорости).
+const SLOW_FACTOR: float = 0.4
+## Урон цепной молнии по каждому выбранному врагу.
+const CHAIN_DAMAGE: int = 10
+## Сколько врагов бьёт одна цепь.
+const CHAIN_TARGETS: int = 3
+## Интервал цепной молнии, сек.
+const CHAIN_INTERVAL: float = 1.5
+## Периодичность повторного подтверждения замедления, сек.
+const SLOW_REFRESH_TIME: float = 0.5
+## Длительность вспышки разряда, сек.
+const LIGHTNING_FADE_TIME: float = 0.25
+
+var _chain_timer: Timer = null
+var _slow_timer: Timer = null
+var _lightning_tween: Tween = null
+var _flash_tween: Tween = null
+
+@onready var _lightning: Line2D = get_node_or_null("Lightning") as Line2D
+
+
+func _ready() -> void:
+	# Ловушка ничего не блокирует и ловит только слой 4 (Enemies).
+	collision_layer = 0
+	collision_mask = ENEMIES_LAYER_BIT
+	if not body_entered.is_connected(_on_body_entered):
+		body_entered.connect(_on_body_entered)
+	if not body_exited.is_connected(_on_body_exited):
+		body_exited.connect(_on_body_exited)
+	_chain_timer = _setup_timer("ChainTimer", CHAIN_INTERVAL, _on_chain_tick)
+	_slow_timer = _setup_timer("SlowTimer", SLOW_REFRESH_TIME, _on_slow_tick)
+
+
+# --- Замедление -------------------------------------------------------------
+
+func _on_body_entered(body: Node2D) -> void:
+	_apply_slow(body)
+
+
+func _on_body_exited(body: Node2D) -> void:
+	# Снимаем замедление при выходе (если зомби в другой ловушке — она подтвердит своё).
+	if body != null and is_instance_valid(body) and body.has_method("set_slow"):
+		body.set_slow(0.0)
+
+
+func _on_slow_tick() -> void:
+	for body in get_overlapping_bodies():
+		_apply_slow(body)
+
+
+func _apply_slow(body: Node2D) -> void:
+	if body.has_method("set_slow"):
+		body.set_slow(SLOW_FACTOR)
+
+
+# --- Цепная молния ----------------------------------------------------------
+
+func _on_chain_tick() -> void:
+	var targets: Array[Node2D] = _gather_chain_targets()
+	if targets.is_empty():
+		return
+	for target in targets:
+		if target.has_method("take_damage"):
+			target.take_damage(CHAIN_DAMAGE)
+	_show_lightning(targets)
+
+
+## Собирает до CHAIN_TARGETS живых врагов внутри зоны.
+func _gather_chain_targets() -> Array[Node2D]:
+	var targets: Array[Node2D] = []
+	for body in get_overlapping_bodies():
+		if targets.size() >= CHAIN_TARGETS:
+			break
+		if body is Node2D and body.is_in_group(ENEMIES_GROUP):
+			targets.append(body as Node2D)
+	return targets
+
+
+## Рисует разряды линиями от ловушки к целям и плавно гасит их.
+func _show_lightning(targets: Array[Node2D]) -> void:
+	_flash()
+	if _lightning == null or not is_inside_tree():
+		return
+	var points: PackedVector2Array = PackedVector2Array()
+	points.append(Vector2.ZERO)
+	for target in targets:
+		points.append(to_local(target.global_position))
+	_lightning.points = points
+	if _lightning_tween != null and _lightning_tween.is_valid():
+		_lightning_tween.kill()
+	_lightning.modulate.a = 1.0
+	_lightning_tween = create_tween()
+	_lightning_tween.tween_property(_lightning, "modulate:a", 0.0, LIGHTNING_FADE_TIME)
+
+
+## Короткая вспышка самой ловушки (фидбек, если нет узла "Lightning").
+func _flash() -> void:
+	if not is_inside_tree():
+		return
+	if _flash_tween != null and _flash_tween.is_valid():
+		_flash_tween.kill()
+	modulate = Color(1.6, 1.9, 2.4)
+	_flash_tween = create_tween()
+	_flash_tween.tween_property(self, "modulate", Color.WHITE, LIGHTNING_FADE_TIME)
+
+
+## Возвращает Timer с именем node_name (берёт существующий или создаёт).
+func _setup_timer(node_name: String, wait: float, handler: Callable) -> Timer:
+	var timer: Timer = get_node_or_null(node_name) as Timer
+	if timer == null:
+		timer = Timer.new()
+		timer.name = node_name
+		add_child(timer)
+	timer.wait_time = wait
+	timer.one_shot = false
+	timer.autostart = true
+	if not timer.timeout.is_connected(handler):
+		timer.timeout.connect(handler)
+	return timer

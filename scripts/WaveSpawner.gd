@@ -1,0 +1,147 @@
+class_name WaveSpawner
+extends Node2D
+## Спавнер волн зомби.
+##
+## Подписывается на DayNightManager.night_started(wave) и выпускает
+## COUNT_BASE + wave * COUNT_PER_WAVE зомби по Timer. Враги появляются за
+## границей экрана — по кругу радиусом SPAWN_RADIUS вокруг центра лагеря.
+## Состав волны: walker (база) + runner с 3-й ночи + spitter с 4-й ночи +
+## brute каждую 5-ю ночь. На дне спавн прекращается.
+
+const CAMPFIRE_GROUP: String = "campfire"
+
+## Радиус круга спавна от центра лагеря, px (за пределами экрана).
+const SPAWN_RADIUS: float = 650.0
+## Интервал между спавнами внутри волны, сек.
+const SPAWN_INTERVAL: float = 0.6
+## Базовое количество врагов в волне.
+const COUNT_BASE: int = 5
+## Прибавка врагов за каждую ночь.
+const COUNT_PER_WAVE: int = 4
+## Доли runner/spitter от общего числа (fraktions).
+const RUNNER_RATIO: float = 0.25
+const SPITTER_RATIO: float = 0.15
+## Ночи, с которых открываются типы.
+const RUNNER_UNLOCK_WAVE: int = 3
+const SPITTER_UNLOCK_WAVE: int = 4
+## Brute появляется каждую N-ю ночь.
+const BRUTE_EVERY_NIGHTS: int = 5
+
+## Сцена зомби (Zombie.tscn).
+@export var zombie_scene: PackedScene = null
+
+var _spawn_queue: Array[String] = []
+var _spawn_timer: Timer = null
+var _spawn_center: Vector2 = Vector2.ZERO
+var _wave: int = 1
+
+
+func _ready() -> void:
+	_spawn_timer = _setup_spawn_timer()
+	if not DayNightManager.night_started.is_connected(_on_night_started):
+		DayNightManager.night_started.connect(_on_night_started)
+	if not DayNightManager.day_started.is_connected(_on_day_started):
+		DayNightManager.day_started.connect(_on_day_started)
+
+
+## Ночь началась — строим волну и запускаем спавн.
+func _on_night_started(wave: int) -> void:
+	_wave = maxi(wave, 1)
+	_build_wave(_wave)
+	if _spawn_queue.is_empty():
+		return
+	_spawn_center = _resolve_center()
+	if _spawn_timer != null:
+		_spawn_timer.start()
+
+
+## День начался — прекращаем спавн и чистим нереализованную очередь.
+func _on_day_started(_wave: int) -> void:
+	_spawn_queue.clear()
+	if _spawn_timer != null:
+		_spawn_timer.stop()
+
+
+## Формирует состав волны: total = 5 + wave * 4 с добавлением новых типов.
+func _build_wave(wave: int) -> void:
+	_spawn_queue.clear()
+	var total: int = COUNT_BASE + wave * COUNT_PER_WAVE
+	var runner_count: int = 0
+	var spitter_count: int = 0
+	if wave >= RUNNER_UNLOCK_WAVE:
+		runner_count = int(floor(float(total) * RUNNER_RATIO))
+	if wave >= SPITTER_UNLOCK_WAVE:
+		spitter_count = int(floor(float(total) * SPITTER_RATIO))
+	var brute_count: int = 1 if wave % BRUTE_EVERY_NIGHTS == 0 else 0
+	var walker_count: int = maxi(total - runner_count - spitter_count - brute_count, 0)
+	for _i in walker_count:
+		_spawn_queue.append("walker")
+	for _i in runner_count:
+		_spawn_queue.append("runner")
+	for _i in spitter_count:
+		_spawn_queue.append("spitter")
+	for _i in brute_count:
+		_spawn_queue.append("brute")
+	_spawn_queue.shuffle()
+
+
+## Один тик спавна: достаём тип из очереди и создаём зомби.
+func _on_spawn_tick() -> void:
+	if _spawn_queue.is_empty():
+		if _spawn_timer != null:
+			_spawn_timer.stop()
+		return
+	var type: String = _spawn_queue.pop_front()
+	_spawn_zombie(type)
+	if _spawn_queue.is_empty() and _spawn_timer != null:
+		_spawn_timer.stop()
+
+
+func _spawn_zombie(type: String) -> void:
+	if zombie_scene == null:
+		push_warning("WaveSpawner: zombie_scene не назначена.")
+		return
+	var instance: Node = zombie_scene.instantiate()
+	# Настраиваем тип и волну ДО добавления в дерево: _ready() применит статистику.
+	if instance is Zombie:
+		(instance as Zombie).configure(type, _wave)
+	else:
+		push_warning("WaveSpawner: zombie_scene не является Zombie.")
+	_spawn_container().add_child(instance)
+	if instance is Node2D:
+		(instance as Node2D).global_position = _random_spawn_position()
+
+
+## Точка на окружности радиусом SPAWN_RADIUS вокруг центра лагеря.
+func _random_spawn_position() -> Vector2:
+	var angle: float = randf() * TAU
+	return _spawn_center + Vector2(cos(angle), sin(angle)) * SPAWN_RADIUS
+
+
+## Центр круга спавна — позиция костра, иначе позиция самого спавнера.
+func _resolve_center() -> Vector2:
+	var node: Node = get_tree().get_first_node_in_group(CAMPFIRE_GROUP)
+	if node is Node2D:
+		return (node as Node2D).global_position
+	return global_position
+
+
+## Куда добавлять зомби: в родителя спавнера (общий слой уровня).
+func _spawn_container() -> Node:
+	var parent: Node = get_parent()
+	return parent if parent != null else self
+
+
+## Возвращает Timer спавна с именем "SpawnTimer" (берёт существующий или создаёт).
+func _setup_spawn_timer() -> Timer:
+	var timer: Timer = get_node_or_null("SpawnTimer") as Timer
+	if timer == null:
+		timer = Timer.new()
+		timer.name = "SpawnTimer"
+		add_child(timer)
+	timer.wait_time = SPAWN_INTERVAL
+	timer.one_shot = false
+	timer.autostart = false
+	if not timer.timeout.is_connected(_on_spawn_tick):
+		timer.timeout.connect(_on_spawn_tick)
+	return timer

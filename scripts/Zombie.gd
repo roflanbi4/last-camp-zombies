@@ -1,0 +1,311 @@
+class_name Zombie
+extends CharacterBody2D
+## Зомби: идёт к костру, ломает баррикады на пути и бьёт цель по таймеру.
+##
+## Физический слой: 4 (Enemies) => бит 8; маска: 1 (World) => бит 1 — задаются в коде.
+## Группа: "enemies" (по ней ищут цели турели и ловушки).
+## Тип задаётся через configure() (или @export zombie_type); от типа зависят
+## max_hp / speed / damage, которые масштабируются номером ночи (волной).
+
+## Слой 4 = Enemies => битовое значение 8.
+const ENEMIES_LAYER_BIT: int = 8
+## Маска: слой 1 = World => битовое значение 1.
+const WORLD_LAYER_BIT: int = 1
+const ENEMIES_GROUP: String = "enemies"
+const CAMPFIRE_GROUP: String = "campfire"
+const BARRICADE_GROUP: String = "barricade"
+
+## Рост HP и урона за каждую ночь: множитель = 1.0 + (wave - 1) * 0.22.
+const NIGHT_HP_FACTOR: float = 0.22
+const NIGHT_DAMAGE_FACTOR: float = 0.22
+## Скорость растёт заметно медленнее, иначе поздние волны станут нечестными.
+const NIGHT_SPEED_FACTOR: float = 0.06
+
+## Базовые характеристики по типу: [max_hp, speed, damage, attack_range].
+## attack_range — дистанция, с которой зомби бьёт (у spitter дальний бой).
+const STATS: Dictionary = {
+	"walker": [30.0, 45.0, 10.0, 22.0],
+	"runner": [20.0, 90.0, 8.0, 22.0],
+	"spitter": [25.0, 45.0, 7.0, 180.0],
+	"brute": [180.0, 32.0, 40.0, 26.0],
+}
+
+## Интервал атаки, сек.
+const ATTACK_INTERVAL: float = 1.0
+## Допуск к дистанции атаки, px (чтобы не «залипать» на границе).
+const ATTACK_REACH_MARGIN: float = 6.0
+## Шанс и количество шестерёнок за убийство (brute — всегда и много).
+const GEAR_CHANCE: float = 0.2
+const GEAR_AMOUNT_NORMAL: int = 1
+const GEAR_AMOUNT_BRUTE: int = 15
+
+## Параметры визуального отклика на урон.
+const HIT_FLASH_COLOR: Color = Color(1.0, 0.4, 0.4)
+const HIT_FLASH_TIME: float = 0.1
+
+## Тип зомби. Значения: "walker" | "runner" | "spitter" | "brute".
+@export_enum("walker", "runner", "spitter", "brute") var zombie_type: String = "walker"
+
+var max_hp: int = 0
+var current_hp: int = 0
+var speed: float = 0.0
+var damage: int = 0
+## Дистанция, с которой зомби наносит урон (у spitter — 180 px).
+var attack_range: float = 22.0
+
+signal died
+signal hp_changed(current_hp: int, max_hp: int)
+
+var _slow_factor: float = 0.0
+var _attack_target: Node2D = null
+var _campfire: Node2D = null
+var _attack_timer: Timer = null
+var _hit_tween: Tween = null
+var _is_dead: bool = false
+var _wave: int = 1
+var _configured: bool = false
+
+
+func _ready() -> void:
+	# Строго фиксируем слои: сам на 4 (Enemies), сталкивается только с 1 (World).
+	collision_layer = ENEMIES_LAYER_BIT
+	collision_mask = WORLD_LAYER_BIT
+	motion_mode = CharacterBody2D.MOTION_MODE_FLOATING
+	add_to_group(ENEMIES_GROUP)
+	_attack_timer = _setup_attack_timer()
+	if not _configured:
+		_wave = _read_current_wave()
+	_apply_stats()
+	# hp_changed шлём отложенно, чтобы слушатели успели подключиться.
+	_announce_hp.call_deferred()
+
+
+func _physics_process(_delta: float) -> void:
+	if _is_dead:
+		return
+	var target: Node2D = _pick_target()
+	if target != null:
+		velocity = Vector2.ZERO
+		_begin_attack(target)
+	else:
+		_end_attack()
+		_move_towards_goal()
+	move_and_slide()
+	_scan_for_barricade()
+
+
+## Настраивает тип и волну ДО добавления в дерево (вызывает WaveSpawner).
+func configure(type: String, wave: int) -> void:
+	zombie_type = type
+	_wave = maxi(wave, 1)
+	_configured = true
+	# Если узел уже в дереве (ручной спавн) — сразу пересчитываем характеристики.
+	if is_inside_tree():
+		_apply_stats()
+
+
+# --- Урон / смерть ----------------------------------------------------------
+
+## Применяет урон. Значения <= 0 и повторный урон после смерти игнорируются.
+func take_damage(amount: int) -> void:
+	if _is_dead or amount <= 0:
+		return
+	current_hp = maxi(current_hp - amount, 0)
+	_play_hit_feedback()
+	hp_changed.emit(current_hp, max_hp)
+	if current_hp <= 0:
+		_die()
+
+
+## Единственная точка входа для мгновенного убийства (ручной вызов / отладка).
+func kill() -> void:
+	take_damage(current_hp)
+
+
+## Замедление на долю factor (0.4 = -40% скорости). 0.0 — снять замедление.
+func set_slow(factor: float) -> void:
+	_slow_factor = clampf(factor, 0.0, 0.95)
+
+
+func is_dead() -> bool:
+	return _is_dead
+
+
+func get_hp() -> int:
+	return current_hp
+
+
+func get_max_hp() -> int:
+	return max_hp
+
+
+func get_zombie_type() -> String:
+	return zombie_type
+
+
+# --- Цели и движение --------------------------------------------------------
+
+## Цель для атаки прямо сейчас: костёр в зоне досягаемости или баррикада под носом.
+func _pick_target() -> Node2D:
+	var fire: Node2D = _get_campfire()
+	if fire != null and global_position.distance_to(fire.global_position) <= attack_range:
+		return fire
+	if _is_valid_target(_attack_target):
+		return _attack_target
+	return null
+
+
+## Идёт к костру (единственный «компас» зомби) с учётом замедления.
+func _move_towards_goal() -> void:
+	var fire: Node2D = _get_campfire()
+	if fire == null:
+		velocity = Vector2.ZERO
+		return
+	var to_target: Vector2 = fire.global_position - global_position
+	if to_target.length_squared() <= 0.0001:
+		velocity = Vector2.ZERO
+		return
+	velocity = to_target.normalized() * _effective_speed()
+
+
+func _effective_speed() -> float:
+	return speed * (1.0 - _slow_factor)
+
+
+## Ловим баррикаду, в которую физически упёрлись, и переключаемся на её «ломание».
+func _scan_for_barricade() -> void:
+	if _is_valid_target(_attack_target):
+		return
+	for i in get_slide_collision_count():
+		var collider: Object = get_slide_collision(i).get_collider()
+		if collider is Node and (collider as Node).is_in_group(BARRICADE_GROUP) and collider is Node2D:
+			_attack_target = collider as Node2D
+			return
+
+
+func _begin_attack(target: Node2D) -> void:
+	_attack_target = target
+	if _attack_timer != null and _attack_timer.is_stopped():
+		_attack_timer.start()
+
+
+func _end_attack() -> void:
+	if _attack_timer != null and not _attack_timer.is_stopped():
+		_attack_timer.stop()
+	# Сбрасываем цель только если она разрушена/удалена.
+	if not _is_valid_target(_attack_target):
+		_attack_target = null
+
+
+func _in_attack_position(target: Node2D) -> bool:
+	return global_position.distance_to(target.global_position) <= attack_range + ATTACK_REACH_MARGIN
+
+
+func _is_valid_target(target: Node2D) -> bool:
+	if target == null or not is_instance_valid(target):
+		return false
+	if target.has_method("is_destroyed") and target.is_destroyed():
+		return false
+	return true
+
+
+func _get_campfire() -> Node2D:
+	if _campfire != null and is_instance_valid(_campfire):
+		return _campfire
+	var node: Node = get_tree().get_first_node_in_group(CAMPFIRE_GROUP)
+	if node is Node2D:
+		_campfire = node as Node2D
+	else:
+		_campfire = null
+	return _campfire
+
+
+# --- События таймеров -------------------------------------------------------
+
+## Удар по цели раз в ATTACK_INTERVAL сек.
+func _on_attack_tick() -> void:
+	if _is_dead:
+		return
+	var target: Node2D = _attack_target
+	if not _is_valid_target(target) or not _in_attack_position(target):
+		return
+	if target.has_method("take_damage"):
+		target.take_damage(damage)
+
+
+# --- Настройка характеристик ------------------------------------------------
+
+func _apply_stats() -> void:
+	var stats: Array = STATS.get(zombie_type, STATS["walker"]) as Array
+	var base_hp: float = float(stats[0])
+	var base_speed: float = float(stats[1])
+	var base_damage: float = float(stats[2])
+	var base_range: float = float(stats[3])
+	var nights: float = float(maxi(_wave - 1, 0))
+	max_hp = maxi(roundi(base_hp * (1.0 + nights * NIGHT_HP_FACTOR)), 1)
+	damage = maxi(roundi(base_damage * (1.0 + nights * NIGHT_DAMAGE_FACTOR)), 1)
+	speed = base_speed * (1.0 + nights * NIGHT_SPEED_FACTOR)
+	attack_range = base_range
+	current_hp = max_hp
+	hp_changed.emit(current_hp, max_hp)
+
+
+## Номер волны из DayNightManager (когда зомби заспавнен вручную, без configure()).
+func _read_current_wave() -> int:
+	var wave: int = DayNightManager.current_wave
+	return maxi(wave, 1)
+
+
+func _die() -> void:
+	if _is_dead:
+		return
+	_is_dead = true
+	if _attack_timer != null:
+		_attack_timer.stop()
+	# Снимаем коллизию и физику: труп не мешает и не считается целью.
+	collision_layer = 0
+	collision_mask = 0
+	set_physics_process(false)
+	_award_gears()
+	died.emit()
+	queue_free()
+
+
+## Начисляет шестерёнки: 20% шанс за обычного зомби, 100% за brute.
+func _award_gears() -> void:
+	var is_brute: bool = zombie_type == "brute"
+	if not is_brute and randf() > GEAR_CHANCE:
+		return
+	var amount: int = GEAR_AMOUNT_BRUTE if is_brute else GEAR_AMOUNT_NORMAL
+	GameManager.add_resource(GameManager.RES_GEARS, amount)
+
+
+# --- Фидбек и таймеры -------------------------------------------------------
+
+func _play_hit_feedback() -> void:
+	if not is_inside_tree():
+		return
+	if _hit_tween != null and _hit_tween.is_valid():
+		_hit_tween.kill()
+	modulate = HIT_FLASH_COLOR
+	_hit_tween = create_tween()
+	_hit_tween.tween_property(self, "modulate", Color.WHITE, HIT_FLASH_TIME)
+
+
+func _announce_hp() -> void:
+	hp_changed.emit(current_hp, max_hp)
+
+
+## Возвращает Timer атаки с именем "AttackTimer" (берёт существующий или создаёт).
+func _setup_attack_timer() -> Timer:
+	var timer: Timer = get_node_or_null("AttackTimer") as Timer
+	if timer == null:
+		timer = Timer.new()
+		timer.name = "AttackTimer"
+		add_child(timer)
+	timer.wait_time = ATTACK_INTERVAL
+	timer.one_shot = false
+	timer.autostart = false
+	if not timer.timeout.is_connected(_on_attack_tick):
+		timer.timeout.connect(_on_attack_tick)
+	return timer
