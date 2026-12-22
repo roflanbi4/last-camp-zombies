@@ -160,6 +160,9 @@ func _setup_fire_timer() -> Timer:
 	timer.wait_time = 1.0 / maxf(fire_rate, 0.01)
 	timer.one_shot = false
 	timer.autostart = true
+	# autostart читается только при входе в дерево (в _ready таймера), поэтому стартуем явно.
+	if timer.is_stopped():
+		timer.start()
 	if not timer.timeout.is_connected(_on_fire_tick):
 		timer.timeout.connect(_on_fire_tick)
 	return timer

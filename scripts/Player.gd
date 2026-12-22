@@ -112,6 +112,9 @@ func _setup_gather_timer() -> Timer:
 	timer.wait_time = gather_interval
 	timer.one_shot = false
 	timer.autostart = true
+	# autostart читается только при входе в дерево (в _ready таймера), поэтому стартуем явно.
+	if timer.is_stopped():
+		timer.start()
 	if not timer.timeout.is_connected(_on_gather_tick):
 		timer.timeout.connect(_on_gather_tick)
 	return timer
@@ -252,6 +255,9 @@ func _setup_auto_fire_timer() -> Timer:
 	timer.wait_time = AUTO_FIRE_INTERVAL
 	timer.one_shot = false
 	timer.autostart = true
+	# autostart читается только при входе в дерево (в _ready таймера), поэтому стартуем явно.
+	if timer.is_stopped():
+		timer.start()
 	if not timer.timeout.is_connected(_on_auto_fire_tick):
 		timer.timeout.connect(_on_auto_fire_tick)
 	return timer

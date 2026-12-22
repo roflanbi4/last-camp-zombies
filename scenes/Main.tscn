@@ -1,4 +1,4 @@
-[gd_scene format=3]
+[gd_scene format=3 uid="uid://ccnhabci27kwr"]
 
 [ext_resource type="Script" uid="uid://d0s4luciiqng8" path="res://scripts/WaveSpawner.gd" id="1_wave"]
 [ext_resource type="Script" uid="uid://cjvq35xtvib37" path="res://scripts/DayEventSpawner.gd" id="2_event"]
@@ -21,112 +21,97 @@
 [ext_resource type="PackedScene" path="res://scenes/ElectricTrap.tscn" id="19_trap"]
 [ext_resource type="PackedScene" path="res://scenes/Workshop.tscn" id="20_workshop"]
 
-[node name="Main" type="Node2D"]
+[node name="Main" type="Node2D" unique_id=812354105]
 
-[node name="Campfire" parent="." instance=ExtResource("7_campfire")]
-position = Vector2(0, 0)
+[node name="Campfire" parent="." unique_id=26648103 instance=ExtResource("7_campfire")]
 
-[node name="StorageZone" parent="." instance=ExtResource("8_storage")]
+[node name="StorageZone" parent="." unique_id=54367951 instance=ExtResource("8_storage")]
 position = Vector2(-110, 0)
 
-[node name="Player" parent="." instance=ExtResource("9_player")]
+[node name="Player" parent="." unique_id=1444478384 instance=ExtResource("9_player")]
 position = Vector2(50, 40)
 
-[node name="WoodNode1" parent="." instance=ExtResource("10_resource")]
+[node name="WoodNode1" parent="." unique_id=1366651876 instance=ExtResource("10_resource")]
 position = Vector2(-220, -130)
-resource_type = "wood"
 
-[node name="WoodNode2" parent="." instance=ExtResource("10_resource")]
+[node name="WoodNode2" parent="." unique_id=1588129416 instance=ExtResource("10_resource")]
 position = Vector2(-250, 30)
-resource_type = "wood"
 
-[node name="WoodNode3" parent="." instance=ExtResource("10_resource")]
+[node name="WoodNode3" parent="." unique_id=172624390 instance=ExtResource("10_resource")]
 position = Vector2(200, 120)
-resource_type = "wood"
 
-[node name="WoodNode4" parent="." instance=ExtResource("10_resource")]
+[node name="WoodNode4" parent="." unique_id=718334036 instance=ExtResource("10_resource")]
 position = Vector2(230, -20)
-resource_type = "wood"
 
-[node name="ScrapNode1" parent="." instance=ExtResource("10_resource")]
+[node name="ScrapNode1" parent="." unique_id=458178001 instance=ExtResource("10_resource")]
 position = Vector2(-170, 190)
 resource_type = "scrap"
 
-[node name="ScrapNode2" parent="." instance=ExtResource("10_resource")]
+[node name="ScrapNode2" parent="." unique_id=1972636124 instance=ExtResource("10_resource")]
 position = Vector2(150, -230)
 resource_type = "scrap"
 
-[node name="ScrapNode3" parent="." instance=ExtResource("10_resource")]
+[node name="ScrapNode3" parent="." unique_id=335219946 instance=ExtResource("10_resource")]
 position = Vector2(-40, 240)
 resource_type = "scrap"
 
-[node name="BuildBarricade" parent="." instance=ExtResource("11_build")]
-position = Vector2(0, -180)
-building_name = "barricade"
-base_wood_cost = 10
-base_scrap_cost = 0
+[node name="BuildBarricade" parent="." unique_id=1925173895 instance=ExtResource("11_build")]
+position = Vector2(0, -160)
 target_scene = ExtResource("16_barricade")
-is_one_time = true
 
-[node name="BuildMachineGun" parent="." instance=ExtResource("11_build")]
-position = Vector2(-60, -100)
+[node name="BuildMachineGun" parent="." unique_id=298843159 instance=ExtResource("11_build")]
+position = Vector2(138.6, -80)
 building_name = "machinegun"
 base_wood_cost = 20
 base_scrap_cost = 10
 target_scene = ExtResource("17_mg")
-is_one_time = true
 
-[node name="BuildFlamethrower" parent="." instance=ExtResource("11_build")]
-position = Vector2(60, -130)
+[node name="BuildFlamethrower" parent="." unique_id=923499152 instance=ExtResource("11_build")]
+position = Vector2(138.6, 80)
 building_name = "flamethrower"
 base_wood_cost = 20
 base_scrap_cost = 15
 target_scene = ExtResource("18_flame")
-is_one_time = true
 
-[node name="BuildElectricTrap" parent="." instance=ExtResource("11_build")]
-position = Vector2(160, -40)
+[node name="BuildElectricTrap" parent="." unique_id=1647037026 instance=ExtResource("11_build")]
+position = Vector2(0, 160)
 building_name = "trap"
 base_wood_cost = 15
 base_scrap_cost = 5
 target_scene = ExtResource("19_trap")
-is_one_time = true
 
-[node name="BuildWorkshop" parent="." instance=ExtResource("11_build")]
-position = Vector2(120, -70)
+[node name="BuildWorkshop" parent="." unique_id=1647051830 instance=ExtResource("11_build")]
+position = Vector2(-138.6, -80)
 building_name = "workshop"
 base_wood_cost = 25
 base_scrap_cost = 10
 target_scene = ExtResource("20_workshop")
-is_one_time = true
 
-[node name="BuildWorkerTent" parent="." instance=ExtResource("11_build")]
-position = Vector2(-40, 110)
+[node name="BuildWorkerTent" parent="." unique_id=1491292299 instance=ExtResource("11_build")]
+position = Vector2(-138.6, 80)
 building_name = "worker"
 base_wood_cost = 20
-base_scrap_cost = 0
-cost_multiplier = 1.25
 target_scene = ExtResource("12_worker")
 is_one_time = false
 
-[node name="WaveSpawner" type="Node2D" parent="."]
+[node name="WaveSpawner" type="Node2D" parent="." unique_id=1822868578]
 script = ExtResource("1_wave")
 zombie_scene = ExtResource("13_zombie")
 
-[node name="DayEventSpawner" type="Node2D" parent="."]
+[node name="DayEventSpawner" type="Node2D" parent="." unique_id=1735489256]
 script = ExtResource("2_event")
 loot_crate_scene = ExtResource("14_crate")
 survivor_scene = ExtResource("15_survivor")
 zombie_scene = ExtResource("13_zombie")
 
-[node name="GameHUD" type="CanvasLayer" parent="."]
+[node name="GameHUD" type="CanvasLayer" parent="." unique_id=224262432]
 script = ExtResource("3_hud")
 
-[node name="UpgradeCardUI" type="CanvasLayer" parent="."]
+[node name="UpgradeCardUI" type="CanvasLayer" parent="." unique_id=267918326]
 script = ExtResource("4_upgrade")
 
-[node name="MainMenuUI" type="CanvasLayer" parent="."]
+[node name="MainMenuUI" type="CanvasLayer" parent="." unique_id=222355098]
 script = ExtResource("5_menu")
 
-[node name="GameOverUI" type="CanvasLayer" parent="."]
+[node name="GameOverUI" type="CanvasLayer" parent="." unique_id=1666090509]
 script = ExtResource("6_gameover")

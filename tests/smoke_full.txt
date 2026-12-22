@@ -1,0 +1,21 @@
+﻿Godot Engine v4.7.2.stable.official.ed1daf0bf - https://godotengine.org
+
+[PASS] GameManager autoload found 
+[PASS] MainMenuUI found 
+[PASS] tree unpaused after play 
+[PASS] Player found 
+[PASS] WoodNode1 in group wood_node 
+[PASS] BuildBarricade found 
+[DBG] stage 0 -> 1, build_zone valid=true queued=false
+[PASS] player gathers resource backpack = 1
+[DBG] stage 1 -> 2, build_zone valid=true queued=false
+[PASS] build via BuildZone barricade spawned, wood left = 90
+[DBG] stage 2 -> 3, build_zone valid=false queued=false
+[PASS] zombie in group enemies 
+[DBG] kill_player: zombie valid=true dead=false
+[DBG] kill_player: player=(-300.0, 200.0) bullets=1 enemies=1
+[FAIL] player kills zombie zombie valid=true
+[DBG] stage 3 -> 4, build_zone valid=false queued=false
+[PASS] turret kills zombie 
+[DBG] stage 4 -> 5, build_zone valid=false queued=false
+[TEST] total failures = 1

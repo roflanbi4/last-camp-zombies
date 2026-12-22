@@ -87,6 +87,9 @@ func _setup_life_timer() -> Timer:
 	timer.wait_time = LIFETIME
 	timer.one_shot = true
 	timer.autostart = true
+	# autostart читается только при входе в дерево (в _ready таймера), поэтому стартуем явно.
+	if timer.is_stopped():
+		timer.start()
 	if not timer.timeout.is_connected(_on_life_timeout):
 		timer.timeout.connect(_on_life_timeout)
 	return timer
