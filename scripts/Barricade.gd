@@ -44,6 +44,8 @@ func _ready() -> void:
 	add_to_group(BARRICADE_GROUP)
 	if _visual != null:
 		_base_visual_position = _visual.position
+	# Множитель прочности из апгрейдов (GameManager: barricade_hp_mult).
+	max_hp = roundi(float(max_hp) * float(GameManager.get_modifier("barricade_hp_mult", 1.0)))
 	current_hp = max_hp
 	# Первый hp_changed шлём отложенно: слушатели успевают подключиться в своём _ready.
 	_announce_hp.call_deferred()

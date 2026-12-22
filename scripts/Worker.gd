@@ -46,6 +46,8 @@ var _hit_tween: Tween = null
 
 func _ready() -> void:
 	collision_layer = PLAYER_LAYER_BIT
+	# Бонус вместимости из апгрейдов (GameManager: worker_capacity_bonus).
+	max_capacity += int(GameManager.get_modifier("worker_capacity_bonus", 0))
 	_gather_timer = _setup_timer("GatherTimer", gather_interval, false, _on_gather_tick)
 	_idle_timer = _setup_timer("IdleTimer", idle_retry_time, true, _on_idle_timeout)
 	_change_state(State.IDLE)
@@ -194,10 +196,15 @@ func _is_target_valid() -> bool:
 	)
 
 
+## Итоговая скорость с учётом апгрейдов (GameManager: worker_speed_mult).
+func _get_effective_move_speed() -> float:
+	return move_speed * float(GameManager.get_modifier("worker_speed_mult", 1.0))
+
+
 func _move_towards(point: Vector2) -> void:
 	var to_target: Vector2 = point - global_position
 	if to_target.length_squared() > 0.0001:
-		velocity = to_target.normalized() * move_speed
+		velocity = to_target.normalized() * _get_effective_move_speed()
 	else:
 		velocity = Vector2.ZERO
 	move_and_slide()

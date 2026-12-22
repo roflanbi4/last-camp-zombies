@@ -1,0 +1,354 @@
+class_name GameHUD
+extends CanvasLayer
+## Боевой HUD (CanvasLayer): строится полностью в коде, без дочерних узлов в .tscn.
+##
+## Сверху: Дерево / Лом / Шестерёнки, фаза дня-ночи + волна, таймер фазы, HP Костра.
+## Снизу слева: виртуальный джойстик (мышь и касание) — эмулирует ui_left/right/up/down.
+## Снизу справа: кнопка гранаты (видна, если has_grenade_module) и кнопка рекламы.
+##
+## Зависимости: автолоады GameManager и DayNightManager; игрок в группе "player"
+## (Player.gd добавляет себя в группу), костёр в группе "campfire" (Campfire.gd).
+
+const PLAYER_GROUP: String = "player"
+const CAMPFIRE_GROUP: String = "campfire"
+
+## Джойстик: размер базы, радиус ручки, мёртвая зона (доля радиуса), отступ от края.
+const JOY_SIZE: float = 160.0
+const JOY_KNOB_RADIUS: float = 36.0
+const JOY_DEADZONE: float = 0.15
+const EDGE_MARGIN: float = 24.0
+## Размер кнопок под касание (px).
+const BUTTON_SIZE: Vector2 = Vector2(200.0, 64.0)
+
+## Награда за рекламу: совпадает с апгрейдом "salvage" в GameManager.
+const SUPPLY_AD_WOOD: int = 30
+const SUPPLY_AD_SCRAP: int = 15
+
+const PHASE_COLOR_DAY: Color = Color(1.0, 0.92, 0.55)
+const PHASE_COLOR_DUSK: Color = Color(1.0, 0.6, 0.3)
+const PHASE_COLOR_NIGHT: Color = Color(1.0, 0.4, 0.4)
+const TEXT_COLOR: Color = Color(1.0, 1.0, 1.0)
+const WOOD_TEXT_COLOR: Color = Color(0.85, 0.6, 0.35)
+const SCRAP_TEXT_COLOR: Color = Color(0.75, 0.8, 0.85)
+const GEARS_TEXT_COLOR: Color = Color(1.0, 0.85, 0.35)
+
+const MOVE_ACTIONS: Array[StringName] = [&"ui_left", &"ui_right", &"ui_up", &"ui_down"]
+
+## Нажатие кнопки рекламы. Если к сигналу подключён SDK-обработчик, он сам показывает
+## рекламу и после успеха вызывает grant_supply_reward(). Без обработчика награда
+## выдаётся сразу (удобно для разработки в редакторе).
+signal supply_ad_requested
+
+var _joy_base: Control = null
+var _joy_vector: Vector2 = Vector2.ZERO
+var _joy_touch_index: int = -1
+var _joy_mouse_active: bool = false
+
+var _wood_label: Label = null
+var _scrap_label: Label = null
+var _gears_label: Label = null
+var _phase_label: Label = null
+var _timer_label: Label = null
+var _hp_bar: ProgressBar = null
+var _grenade_button: Button = null
+var _ad_button: Button = null
+
+var _campfire_bound: bool = false
+
+
+func _ready() -> void:
+	# HUD работает и во время паузы, чтобы корректно отпускать джойстик.
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	layer = 10
+	_build_top_bar()
+	_build_joystick()
+	_build_action_buttons()
+
+	GameManager.resources_changed.connect(_on_resources_changed)
+	GameManager.gears_changed.connect(_on_gears_changed)
+	DayNightManager.time_updated.connect(_on_time_updated)
+	DayNightManager.day_started.connect(_on_phase_started)
+	DayNightManager.dusk_started.connect(_on_phase_started)
+	DayNightManager.night_started.connect(_on_phase_started)
+
+	_on_resources_changed(GameManager.wood, GameManager.scrap)
+	_on_gears_changed(GameManager.gears)
+	_on_time_updated(DayNightManager.time_left, DayNightManager.get_phase_name())
+	_on_phase_started(DayNightManager.current_wave)
+
+
+func _process(_delta: float) -> void:
+	# При паузе отпускаем действия джойстика, иначе персонаж поедет сам.
+	if get_tree().paused:
+		_reset_joystick()
+		return
+	_try_bind_campfire()
+	_refresh_grenade_button()
+
+
+# --- Построение интерфейса ------------------------------------------------
+
+func _build_top_bar() -> void:
+	var bar: HBoxContainer = HBoxContainer.new()
+	bar.anchor_left = 0.0
+	bar.anchor_right = 1.0
+	bar.anchor_top = 0.0
+	bar.anchor_bottom = 0.0
+	bar.offset_left = EDGE_MARGIN
+	bar.offset_right = -EDGE_MARGIN
+	bar.offset_top = EDGE_MARGIN * 0.5
+	bar.add_theme_constant_override("separation", 18)
+	add_child(bar)
+
+	_wood_label = _make_label(WOOD_TEXT_COLOR)
+	_scrap_label = _make_label(SCRAP_TEXT_COLOR)
+	_gears_label = _make_label(GEARS_TEXT_COLOR)
+	bar.add_child(_wood_label)
+	bar.add_child(_scrap_label)
+	bar.add_child(_gears_label)
+
+	bar.add_child(_make_spacer())
+
+	_phase_label = _make_label(TEXT_COLOR)
+	_timer_label = _make_label(TEXT_COLOR)
+	bar.add_child(_phase_label)
+	bar.add_child(_timer_label)
+
+	bar.add_child(_make_spacer())
+
+	var hp_title: Label = _make_label(TEXT_COLOR)
+	hp_title.text = "Костёр"
+	bar.add_child(hp_title)
+	_hp_bar = ProgressBar.new()
+	_hp_bar.custom_minimum_size = Vector2(180.0, 20.0)
+	_hp_bar.show_percentage = false
+	_hp_bar.max_value = 1.0
+	_hp_bar.value = 1.0
+	_hp_bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	bar.add_child(_hp_bar)
+
+
+func _build_joystick() -> void:
+	_joy_base = Control.new()
+	_joy_base.name = "JoystickBase"
+	_joy_base.anchor_left = 0.0
+	_joy_base.anchor_top = 1.0
+	_joy_base.anchor_right = 0.0
+	_joy_base.anchor_bottom = 1.0
+	_joy_base.offset_left = EDGE_MARGIN
+	_joy_base.offset_right = EDGE_MARGIN + JOY_SIZE
+	_joy_base.offset_top = -(EDGE_MARGIN + JOY_SIZE)
+	_joy_base.offset_bottom = -EDGE_MARGIN
+	_joy_base.mouse_filter = Control.MOUSE_FILTER_STOP
+	_joy_base.focus_mode = Control.FOCUS_NONE
+	_joy_base.gui_input.connect(_on_joystick_gui_input)
+	_joy_base.draw.connect(_draw_joystick)
+	add_child(_joy_base)
+
+
+func _build_action_buttons() -> void:
+	var box: VBoxContainer = VBoxContainer.new()
+	box.anchor_left = 1.0
+	box.anchor_right = 1.0
+	box.anchor_top = 1.0
+	box.anchor_bottom = 1.0
+	box.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	box.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	box.offset_right = -EDGE_MARGIN
+	box.offset_bottom = -EDGE_MARGIN
+	box.add_theme_constant_override("separation", 12)
+	add_child(box)
+
+	_grenade_button = _make_button("Граната [Пробел]")
+	_grenade_button.visible = false
+	_grenade_button.pressed.connect(_on_grenade_pressed)
+	box.add_child(_grenade_button)
+
+	_ad_button = _make_button("Сброс припасов (Реклама)")
+	_ad_button.pressed.connect(_on_ad_pressed)
+	box.add_child(_ad_button)
+
+
+func _make_label(color: Color) -> Label:
+	var label: Label = Label.new()
+	label.add_theme_font_size_override("font_size", 20)
+	label.add_theme_color_override("font_color", color)
+	label.add_theme_color_override("font_outline_color", Color.BLACK)
+	label.add_theme_constant_override("outline_size", 4)
+	label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	return label
+
+
+func _make_spacer() -> Control:
+	var spacer: Control = Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return spacer
+
+
+func _make_button(text: String) -> Button:
+	var button: Button = Button.new()
+	button.text = text
+	button.custom_minimum_size = BUTTON_SIZE
+	# FOCUS_NONE: иначе сфокусированная кнопка перехватит Пробел (ui_accept) и выстрелит дважды.
+	button.focus_mode = Control.FOCUS_NONE
+	button.add_theme_font_size_override("font_size", 18)
+	return button
+
+
+# --- Джойстик (мышь + касание) --------------------------------------------
+
+func _on_joystick_gui_input(event: InputEvent) -> void:
+	if event is InputEventScreenTouch:
+		var touch: InputEventScreenTouch = event as InputEventScreenTouch
+		if touch.pressed and _joy_touch_index == -1:
+			_joy_touch_index = touch.index
+			_update_joystick(touch.position)
+		elif not touch.pressed and touch.index == _joy_touch_index:
+			_reset_joystick()
+	elif event is InputEventScreenDrag:
+		var drag: InputEventScreenDrag = event as InputEventScreenDrag
+		if drag.index == _joy_touch_index:
+			_update_joystick(drag.position)
+	elif event is InputEventMouseButton:
+		var button: InputEventMouseButton = event as InputEventMouseButton
+		if button.button_index != MOUSE_BUTTON_LEFT:
+			return
+		if button.pressed:
+			_joy_mouse_active = true
+			_update_joystick(button.position)
+		else:
+			_reset_joystick()
+	elif event is InputEventMouseMotion and _joy_mouse_active:
+		_update_joystick((event as InputEventMouseMotion).position)
+
+
+## Переводит положение ручки в вектор -1..1 и нажимает соответствующие ui_* действия.
+func _update_joystick(local_pos: Vector2) -> void:
+	var radius: float = _joy_base.size.x * 0.5
+	var raw: Vector2 = (local_pos - _joy_base.size * 0.5) / maxf(radius, 1.0)
+	if raw.length() > 1.0:
+		raw = raw.normalized()
+	_joy_vector = Vector2.ZERO if raw.length() < JOY_DEADZONE else raw
+	_set_action(&"ui_left", maxf(-_joy_vector.x, 0.0))
+	_set_action(&"ui_right", maxf(_joy_vector.x, 0.0))
+	_set_action(&"ui_up", maxf(-_joy_vector.y, 0.0))
+	_set_action(&"ui_down", maxf(_joy_vector.y, 0.0))
+	_joy_base.queue_redraw()
+
+
+func _set_action(action: StringName, strength: float) -> void:
+	if strength > 0.0:
+		Input.action_press(action, strength)
+	elif Input.is_action_pressed(action):
+		Input.action_release(action)
+
+
+func _reset_joystick() -> void:
+	_joy_touch_index = -1
+	_joy_mouse_active = false
+	_joy_vector = Vector2.ZERO
+	for action in MOVE_ACTIONS:
+		if Input.is_action_pressed(action):
+			Input.action_release(action)
+	if _joy_base != null:
+		_joy_base.queue_redraw()
+
+
+func _draw_joystick() -> void:
+	var center: Vector2 = _joy_base.size * 0.5
+	var radius: float = _joy_base.size.x * 0.5
+	_joy_base.draw_circle(center, radius, Color(1.0, 1.0, 1.0, 0.12))
+	_joy_base.draw_arc(center, radius, 0.0, TAU, 48, Color(1.0, 1.0, 1.0, 0.5), 2.0)
+	var knob_pos: Vector2 = center + _joy_vector * (radius - JOY_KNOB_RADIUS)
+	_joy_base.draw_circle(knob_pos, JOY_KNOB_RADIUS, Color(1.0, 1.0, 1.0, 0.45))
+
+
+# --- Привязка к игровым узлам ---------------------------------------------
+
+## Подписываемся на HP костра один раз, как только он появился в сцене.
+func _try_bind_campfire() -> void:
+	if _campfire_bound:
+		return
+	var fire: Campfire = get_tree().get_first_node_in_group(CAMPFIRE_GROUP) as Campfire
+	if fire == null:
+		return
+	_campfire_bound = true
+	if not fire.hp_changed.is_connected(_on_campfire_hp_changed):
+		fire.hp_changed.connect(_on_campfire_hp_changed)
+	if not fire.campfire_destroyed.is_connected(_on_campfire_destroyed):
+		fire.campfire_destroyed.connect(_on_campfire_destroyed)
+	_on_campfire_hp_changed(fire.current_hp, fire.max_hp)
+
+
+## Кнопка гранаты видна только при модуле; подпись показывает перезарядку.
+func _refresh_grenade_button() -> void:
+	var player: Player = get_tree().get_first_node_in_group(PLAYER_GROUP) as Player
+	var has_module: bool = player != null and player.has_grenade_module()
+	_grenade_button.visible = has_module
+	if not has_module:
+		return
+	var cooldown: float = player.get_grenade_cooldown_left()
+	_grenade_button.disabled = cooldown > 0.0
+	if cooldown > 0.0:
+		_grenade_button.text = "Перезарядка: %.1fс" % cooldown
+	else:
+		_grenade_button.text = "Граната [Пробел]"
+
+
+# --- Обработчики данных и кнопок ------------------------------------------
+
+func _on_resources_changed(wood: int, scrap: int) -> void:
+	_wood_label.text = "Дерево: %d" % wood
+	_scrap_label.text = "Лом: %d" % scrap
+
+
+func _on_gears_changed(gears: int) -> void:
+	_gears_label.text = "Шестерёнки: %d" % gears
+
+
+func _on_time_updated(time_left: float, phase: String) -> void:
+	_timer_label.text = "%ds" % int(ceil(time_left))
+	_phase_label.add_theme_color_override("font_color", _phase_color(phase))
+
+
+func _on_phase_started(_wave: int) -> void:
+	_phase_label.text = "%s · Волна %d" % [DayNightManager.get_phase_name(), DayNightManager.current_wave]
+
+
+func _phase_color(phase: String) -> Color:
+	match phase:
+		DayNightManager.PHASE_DUSK_NAME:
+			return PHASE_COLOR_DUSK
+		DayNightManager.PHASE_NIGHT_NAME:
+			return PHASE_COLOR_NIGHT
+		_:
+			return PHASE_COLOR_DAY
+
+
+func _on_campfire_hp_changed(current_hp: int, max_hp: int) -> void:
+	_hp_bar.max_value = float(maxi(max_hp, 1))
+	_hp_bar.value = float(current_hp)
+
+
+func _on_campfire_destroyed() -> void:
+	_hp_bar.value = 0.0
+
+
+func _on_grenade_pressed() -> void:
+	var player: Player = get_tree().get_first_node_in_group(PLAYER_GROUP) as Player
+	if player != null:
+		player.throw_grenade()
+
+
+func _on_ad_pressed() -> void:
+	if supply_ad_requested.get_connections().is_empty():
+		grant_supply_reward()
+	else:
+		supply_ad_requested.emit()
+
+
+## Награда за рекламу (вызывать после успешного показа рекламы из SDK).
+func grant_supply_reward() -> void:
+	GameManager.add_resource(GameManager.RES_WOOD, SUPPLY_AD_WOOD)
+	GameManager.add_resource(GameManager.RES_SCRAP, SUPPLY_AD_SCRAP)

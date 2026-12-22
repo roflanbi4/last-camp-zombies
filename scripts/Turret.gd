@@ -61,6 +61,13 @@ func _on_fire_tick() -> void:
 		_fire_machinegun()
 
 
+## Итоговый урон с учётом апгрейдов (GameManager: turret_damage_mult).
+func _get_effective_damage() -> int:
+	var mult: float = float(GameManager.get_modifier("turret_damage_mult", 1.0))
+	return maxi(roundi(float(damage) * mult), 1)
+
+
+
 ## Пулемёт: спавнит снаряд в сторону прицела.
 func _fire_machinegun() -> void:
 	if bullet_scene == null:
@@ -71,7 +78,7 @@ func _fire_machinegun() -> void:
 	if instance is Node2D:
 		(instance as Node2D).global_position = global_position
 	if instance is Bullet:
-		(instance as Bullet).launch(_facing, damage)
+		(instance as Bullet).launch(_facing, _get_effective_damage())
 	_play_muzzle_flash()
 
 
@@ -95,7 +102,7 @@ func _fire_flamethrower() -> void:
 		if not _is_in_flame_cone(to_enemy, range_sq):
 			continue
 		if enemy.has_method("take_damage"):
-			enemy.take_damage(damage)
+			enemy.take_damage(_get_effective_damage())
 	_play_muzzle_flash()
 
 
