@@ -32,6 +32,12 @@ const TURRET_DAMAGE_UPGRADE: float = 0.25
 const BARRICADE_HP_UPGRADE: float = 0.4
 ## Прирост эффективности прочих построек (ловушка/мастерская) за уровень (+25%).
 const SUPPORT_UPGRADE: float = 0.25
+## Смещение подписи над центром зоны постройки (выше иконки здания), px.
+const LABEL_OFFSET_Y: float = -52.0
+## Размер тёмной обводки шрифта подписи, px (чтобы текст читался на любом фоне).
+const LABEL_OUTLINE_SIZE: int = 3
+## Цвет обводки шрифта подписи (тёмная, почти чёрная).
+const LABEL_OUTLINE_COLOR: Color = Color(0.0, 0.0, 0.0, 0.9)
 
 ## Общий на процесс счётчик построек по типу (ключ — building_name).
 ## Нужен, чтобы одна и та же постройка дорожала при повторных возведениях.
@@ -70,12 +76,29 @@ func _ready() -> void:
 	collision_mask = PLAYER_LAYER_BIT
 	add_to_group(BUILD_ZONE_GROUP)
 	_label = _find_label()
+	_setup_label_layout()
 	_pay_timer = _setup_timer()
 	if not body_entered.is_connected(_on_body_entered):
 		body_entered.connect(_on_body_entered)
 	if not body_exited.is_connected(_on_body_exited):
 		body_exited.connect(_on_body_exited)
 	_refresh_label()
+
+
+## Поднимает подпись над центром зоны постройки (y = -52, центр по X) и
+## добавляет тёмную обводку шрифта, чтобы текст не наезжал на иконку здания.
+func _setup_label_layout() -> void:
+	if _label == null:
+		return
+	# Ширину берём из самого Label (или минимально необходимой), чтобы
+	# отцентрировать текст относительно зоны по X.
+	var label_width: float = _label.size.x
+	if label_width <= 0.0:
+		label_width = maxf(_label.get_minimum_size().x, 0.0)
+	_label.position = Vector2(-label_width * 0.5, LABEL_OFFSET_Y)
+	_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_label.add_theme_constant_override("outline_size", LABEL_OUTLINE_SIZE)
+	_label.add_theme_color_override("font_outline_color", LABEL_OUTLINE_COLOR)
 
 
 ## Общий счётчик построек указанного типа (для пересчёта цены).

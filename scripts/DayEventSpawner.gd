@@ -4,11 +4,15 @@ extends Node2D
 ##
 ## На day_started(wave) удаляет нерешённые события прошлого дня и спавнит новое
 ## на расстоянии SPAWN_RADIUS_MIN..SPAWN_RADIUS_MAX от костра. Ящик (LootCrate)
-## сопровождают 2–3 спящих Zombie: они стоят (physics выключен) до night_started,
-## когда просыпаются и становятся обычными врагами волны.
+## сопровождают 2–3 неподвижных охранника Zombie: они на слое 4 (Enemies) и в
+## группе "enemies", поэтому по ним попадают автострельба и граната игрока
+## (и они блокируют открытие ящика, пока живы). При night_started все дневные
+## события и их охрана удаляются — ночью на карте только волна WaveSpawner.
 
 const CAMPFIRE_GROUP: String = "campfire"
 const ENEMIES_GROUP: String = "enemies"
+## Слой 4 = Enemies => битовое значение 8 (пули и граната игрока бьют этот слой).
+const ZOMBIE_ENEMIES_LAYER_BIT: int = 8
 const ZOMBIE_TYPE_ESCORT: String = "walker"
 const SPAWN_RADIUS_MIN: float = 450.0
 const SPAWN_RADIUS_MAX: float = 550.0
@@ -42,13 +46,10 @@ func _on_day_started(_wave: int) -> void:
 	_spawn_event()
 
 
-## Ночь: спящие охранники просыпаются и становятся частью волны.
+## Ночь: удаляем оставшиеся дневные события (ящик/выжившего) и их охрану,
+## чтобы на карте ночью остались только атакующие зомби ночной волны.
 func _on_night_started(_wave: int) -> void:
-	for zombie in _sleeping_zombies:
-		if is_instance_valid(zombie) and not zombie.is_dead():
-			zombie.set_physics_process(true)
-			zombie.add_to_group(ENEMIES_GROUP)
-	_sleeping_zombies.clear()
+	_clear_previous_events()
 
 
 func _clear_previous_events() -> void:
@@ -58,6 +59,9 @@ func _clear_previous_events() -> void:
 	_event_nodes.clear()
 	for zombie in _sleeping_zombies:
 		if is_instance_valid(zombie):
+			# Сразу убираем из группы врагов, чтобы подсчёт живых врагов
+			# (DayNightManager) не ждал отложенного queue_free.
+			zombie.remove_from_group(ENEMIES_GROUP)
 			zombie.queue_free()
 	_sleeping_zombies.clear()
 
@@ -120,10 +124,13 @@ func _spawn_escort(center: Vector2) -> void:
 		_spawn_container().add_child(zombie)
 		var offset: Vector2 = Vector2.RIGHT.rotated(randf() * TAU) * randf_range(ESCORT_OFFSET_MIN, ESCORT_OFFSET_MAX)
 		zombie.global_position = center + offset
-		# Спящий охранник не считается врагом: не блокирует ящик и не цель турелей.
-		# Zombie._ready() сам добавил его в группу, поэтому убираем сразу.
-		zombie.remove_from_group(ENEMIES_GROUP)
+		# Охранник должен быть уязвим для автострельбы и гранаты игрока:
+		# слой 4 (Enemies) + группа "enemies". При этом он остаётся неподвижным
+		# (физика выключена) до своей гибели или наступления ночи (тогда удаляется).
+		zombie.collision_layer = ZOMBIE_ENEMIES_LAYER_BIT
 		zombie.set_physics_process(false)
+		if not zombie.is_in_group(ENEMIES_GROUP):
+			zombie.add_to_group(ENEMIES_GROUP)
 		_sleeping_zombies.append(zombie)
 
 

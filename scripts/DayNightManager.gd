@@ -18,6 +18,10 @@ const DUSK_DURATION: float = 10.0
 const NIGHT_DURATION: float = 35.0
 const CYCLE_DURATION: float = DAY_DURATION + DUSK_DURATION + NIGHT_DURATION
 
+## Группа врагов (Zombie добавляется в неё в _ready). Пока в группе есть живые
+## враги, ночная фаза не завершается, даже если таймер ночи дошёл до нуля.
+const ENEMIES_GROUP: String = "enemies"
+
 ## Строковые имена фаз (используются в HUD через signal time_updated).
 const PHASE_DAY_NAME: String = "DAY"
 const PHASE_DUSK_NAME: String = "DUSK"
@@ -90,13 +94,31 @@ func get_phase_name() -> String:
 
 
 ## Продвигает таймер и при необходимости переключает фазы (учёт «перебора» delta).
+## Ночная фаза не завершается, пока на карте остаются живые враги: таймер
+## держится на нуле, а переход на DAY происходит только после их гибели.
 func _advance_time(delta: float) -> void:
 	time_left -= delta
 	while time_left <= 0.0:
+		# Ночь «зависает» на нуле, пока есть живые враги (группа "enemies").
+		if current_phase == Phase.NIGHT and _has_living_enemies():
+			time_left = 0.0
+			break
 		var overflow: float = -time_left
 		_enter_next_phase()
 		time_left -= overflow
 	time_updated.emit(time_left, get_phase_name())
+
+
+## true, если на сцене есть хотя бы один живой враг (группа "enemies").
+## Мёртвые зомби игнорируются, даже если queue_free ещё не отработал.
+func _has_living_enemies() -> bool:
+	for node in get_tree().get_nodes_in_group(ENEMIES_GROUP):
+		if not node is Node2D:
+			continue
+		if node.has_method("is_dead") and node.is_dead():
+			continue
+		return true
+	return false
 
 
 ## Переход к следующей фазе цикла; после NIGHT начинается новая волна и день.

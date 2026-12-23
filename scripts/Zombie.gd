@@ -34,6 +34,10 @@ const STATS: Dictionary = {
 const ATTACK_INTERVAL: float = 1.0
 ## Допуск к дистанции атаки, px (чтобы не «залипать» на границе).
 const ATTACK_REACH_MARGIN: float = 6.0
+## Радиус коллизии самого зомби (CircleShape2D radius=10 в Zombie.tscn).
+## Нужен, чтобы досягаемость цели учитывала физический контакт: например,
+## до костра (радиус 22) центры могут сблизиться только на 10 + 22 = 32 px.
+const ZOMBIE_RADIUS: float = 10.0
 ## Шанс и количество шестерёнок за убийство (brute — всегда и много).
 const GEAR_CHANCE: float = 0.2
 const GEAR_AMOUNT_NORMAL: int = 1
@@ -165,9 +169,9 @@ func get_zombie_type() -> String:
 ## Цель для атаки прямо сейчас: костёр в зоне досягаемости или баррикада под носом.
 func _pick_target() -> Node2D:
 	var fire: Node2D = _get_campfire()
-	if fire != null and global_position.distance_to(fire.global_position) <= attack_range:
+	if fire != null and _in_attack_position(fire):
 		return fire
-	if _is_valid_target(_attack_target):
+	if _is_valid_target(_attack_target) and _in_attack_position(_attack_target):
 		return _attack_target
 	return null
 
@@ -189,14 +193,19 @@ func _effective_speed() -> float:
 	return speed * (1.0 - _slow_factor)
 
 
-## Ловим баррикаду, в которую физически упёрлись, и переключаемся на её «ломание».
+## Ловим цель, в которую физически упёрлись (баррикада или костёр), и
+## переключаемся на её «ломание». Скан не прерывается уже выбранной целью:
+## если зомби скользит вдоль стены, он всё равно начнёт её бить.
 func _scan_for_barricade() -> void:
-	if _is_valid_target(_attack_target):
-		return
 	for i in get_slide_collision_count():
 		var collider: Object = get_slide_collision(i).get_collider()
-		if collider is Node and (collider as Node).is_in_group(BARRICADE_GROUP) and collider is Node2D:
-			_attack_target = collider as Node2D
+		if not collider is Node2D:
+			continue
+		var node: Node2D = collider as Node2D
+		if not (node.is_in_group(BARRICADE_GROUP) or node.is_in_group(CAMPFIRE_GROUP)):
+			continue
+		if _is_valid_target(node):
+			_attack_target = node
 			return
 
 
@@ -214,8 +223,32 @@ func _end_attack() -> void:
 		_attack_target = null
 
 
+## Достаточно ли зомби близко к цели, чтобы бить.
+## Учитываем габариты цели: зомби должен дотянуться до её коллизии (вплотную).
+## Без этого костёр (радиус 22 + радиус зомби 10) с attack_range = 22
+## физически недостижим и таймер атаки никогда бы не запускался.
 func _in_attack_position(target: Node2D) -> bool:
-	return global_position.distance_to(target.global_position) <= attack_range + ATTACK_REACH_MARGIN
+	var reach: float = maxf(attack_range, ZOMBIE_RADIUS + _target_extent_radius(target))
+	return global_position.distance_to(target.global_position) <= reach + ATTACK_REACH_MARGIN
+
+
+## «Габаритный» радиус коллизии цели от её центра до края.
+## Для прямоугольника (баррикада) берём половину диагонали, чтобы не
+## промахнуться при подходе по углу.
+func _target_extent_radius(target: Node2D) -> float:
+	var shape_node: CollisionShape2D = target.get_node_or_null("CollisionShape2D") as CollisionShape2D
+	if shape_node == null or shape_node.shape == null:
+		return 0.0
+	var shape: Shape2D = shape_node.shape
+	if shape is CircleShape2D:
+		return (shape as CircleShape2D).radius
+	if shape is RectangleShape2D:
+		var half: Vector2 = (shape as RectangleShape2D).size * 0.5
+		return half.length()
+	if shape is CapsuleShape2D:
+		var capsule: CapsuleShape2D = shape as CapsuleShape2D
+		return maxf(capsule.radius, capsule.height * 0.5)
+	return 0.0
 
 
 func _is_valid_target(target: Node2D) -> bool:
