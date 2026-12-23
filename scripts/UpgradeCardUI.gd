@@ -30,9 +30,9 @@ const CATEGORY_ECONOMY_COLOR: Color = Color(0.180, 0.800, 0.443) # #2ecc71 — �
 const CATEGORY_DEFENSE_COLOR: Color = Color(0.204, 0.596, 0.859) # #3498db — защита
 const ACCENT_COLOR: Color = Color(0.902, 0.494, 0.133) # #e67e22
 ## Эмодзи-иконки категорий.
-const ICON_WEAPON: String = "⚔️"
-const ICON_ECONOMY: String = "🪵"
-const ICON_DEFENSE: String = "🛡️"
+const ICON_WEAPON: String = "⚔"
+const ICON_ECONOMY: String = "✦"
+const ICON_DEFENSE: String = "◈"
 
 ## Пул карточек: id должен совпадать с веткой match в GameManager.apply_upgrade_card().
 ## icon/category задают эмодзи-иконку и цвет рамки карточки.

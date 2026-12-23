@@ -26,6 +26,11 @@ const WALK_BOB_ANGLE: float = 0.12
 const WALK_BOB_RETURN_SPEED: float = 16.0
 const WOOD_COLOR: Color = Color(0.541, 0.353, 0.169)
 const SCRAP_COLOR: Color = Color(0.604, 0.639, 0.678)
+## Тень под основанием рабочего (оврал, полупрозрачный, за визуалом).
+const SHADOW_COLOR: Color = Color(0, 0, 0, 0.35)
+const SHADOW_Z_INDEX: int = -1
+const SHADOW_OVAL_WIDTH: float = 16.0
+const SHADOW_OVAL_HEIGHT: float = 7.0
 
 enum State { IDLE, MOVE_TO_RESOURCE, GATHERING, MOVE_TO_STORAGE }
 
@@ -55,6 +60,8 @@ var _idle_timer: Timer = null
 var _hit_tween: Tween = null
 ## Фаза покачивания при ходьбе.
 var _walk_time: float = 0.0
+## Тень под основанием (Polygon2D овал).
+var _shadow: Polygon2D = null
 
 @onready var _visuals: Node2D = get_node_or_null("Visuals") as Node2D
 @onready var _backpack_anchor: Node2D = get_node_or_null("Visuals/BackpackAnchor") as Node2D
@@ -69,6 +76,7 @@ func _ready() -> void:
 	max_capacity += int(GameManager.get_modifier("worker_capacity_bonus", 0))
 	_gather_timer = _setup_timer("GatherTimer", gather_interval, false, _on_gather_tick)
 	_idle_timer = _setup_timer("IdleTimer", idle_retry_time, true, _on_idle_timeout)
+	_build_shadow()
 	_change_state(State.IDLE)
 
 
@@ -322,6 +330,28 @@ func _update_backpack_visuals() -> void:
 		var icon: Node2D = _make_icon(backpack[i])
 		icon.position = Vector2(0.0, ICON_BASE_Y - float(i) * ICON_STEP)
 		_backpack_anchor.add_child(icon)
+
+
+## Создаёт компактную тень под основанием рабочего (оврал, z_index = -1).
+func _build_shadow() -> void:
+	if _shadow != null:
+		return
+	_shadow = Polygon2D.new()
+	_shadow.name = "Shadow"
+	_shadow.z_index = SHADOW_Z_INDEX
+	_shadow.color = SHADOW_COLOR
+	_shadow.polygon = _make_shadow_oval(SHADOW_OVAL_WIDTH, SHADOW_OVAL_HEIGHT)
+	add_child(_shadow)
+
+
+## Точки овала шириной width и высотой height для тени.
+func _make_shadow_oval(width: float, height: float) -> PackedVector2Array:
+	var points: PackedVector2Array = PackedVector2Array()
+	var segments: int = 12
+	for i in segments:
+		var angle: float = TAU * float(i) / float(segments)
+		points.append(Vector2(cos(angle), sin(angle)) * Vector2(width * 0.5, height * 0.5))
+	return points
 
 
 ## Спрайт-иконка, если назначена текстура (масштабируется под ICON_SIZE);

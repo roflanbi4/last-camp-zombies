@@ -36,12 +36,12 @@ const HALO_TEXTURE_SCALE: float = 4.0
 const GROUND_PATCH_Z_INDEX: int = -50
 const GROUND_PATCH_RADIUS: float = 230.0
 const GROUND_PATCH_SEGMENTS: int = 40
-## Три концентрических круга тёплого коричневого цвета с нарастающей к центру
-## непрозрачностью — дают визуально мягкий «вытоптанный» край радиусом 230 px.
+## Три концентрических кольца тёплого коричневого цвета с мягкой прозрачностью
+## и неровным органичным краем — вытоптанная поляна вокруг костра (радиус 230 px).
 const GROUND_PATCH_RINGS: Array = [
-	{"radius": GROUND_PATCH_RADIUS, "color": Color(0.33, 0.25, 0.17, 0.28)},
-	{"radius": 185.0, "color": Color(0.37, 0.28, 0.19, 0.36)},
-	{"radius": 140.0, "color": Color(0.42, 0.32, 0.21, 0.46)},
+	{"radius": GROUND_PATCH_RADIUS, "color": Color(0.33, 0.25, 0.17, 0.16)},
+	{"radius": 185.0, "color": Color(0.37, 0.28, 0.19, 0.22)},
+	{"radius": 140.0, "color": Color(0.42, 0.32, 0.21, 0.30)},
 ]
 
 ## Максимальный запас прочности костра.
@@ -60,6 +60,8 @@ var _hit_tween: Tween = null
 var _base_visual_position: Vector2 = Vector2.ZERO
 ## Фаза пульсации огня.
 var _pulse_time: float = 0.0
+## Случайное смещение для органичного края вытоптанной площадки (разное на каждой игре).
+var _ground_seed: float = 0.0
 ## Ореол света вокруг костра (создаётся программно в _ready).
 var _halo: PointLight2D = null
 
@@ -74,6 +76,7 @@ func _ready() -> void:
 	if _visual != null:
 		_base_visual_position = _visual.position
 	_build_ground_patch()
+	_ground_seed = randf_range(0.0, TAU)
 	_build_halo()
 	# Мета-бонус HP из GameManager (campfire_hp_lvl) применяется к забегу.
 	max_hp += int(GameManager.get_modifier("campfire_hp_bonus", 0))
@@ -140,7 +143,7 @@ func _build_ground_patch() -> void:
 	for ring in GROUND_PATCH_RINGS:
 		var data: Dictionary = ring as Dictionary
 		var circle: Polygon2D = Polygon2D.new()
-		circle.polygon = _make_circle_points(float(data["radius"]))
+		circle.polygon = _make_organic_points(float(data["radius"]))
 		circle.color = data["color"] as Color
 		patch.add_child(circle)
 	patch.position = position
@@ -151,11 +154,16 @@ func _build_ground_patch() -> void:
 		add_child(patch)
 
 
-func _make_circle_points(radius: float) -> PackedVector2Array:
+func _make_organic_points(radius: float) -> PackedVector2Array:
 	var points: PackedVector2Array = PackedVector2Array()
 	for i in GROUND_PATCH_SEGMENTS:
 		var angle: float = TAU * float(i) / float(GROUND_PATCH_SEGMENTS)
-		points.append(Vector2.RIGHT.rotated(angle) * radius)
+		# Нервный органичный край: смещение вершин по комбинации синусов (процедурный шум без текстур).
+		var noise: float = sin(angle * 7.0 + _ground_seed) * 0.12
+		noise += cos(angle * 13.0 + _ground_seed * 0.7) * 0.08
+		noise += sin(angle * 3.0 + _ground_seed * 1.3) * 0.05
+		var r: float = radius * (1.0 + noise)
+		points.append(Vector2.RIGHT.rotated(angle) * r)
 	return points
 
 

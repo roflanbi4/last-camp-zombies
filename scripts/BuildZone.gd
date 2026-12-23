@@ -378,15 +378,32 @@ func _refresh_label() -> void:
 	_label.text = _format_cost(wood_left, scrap_left, title)
 
 
+func _display_name(key: String) -> String:
+	match key:
+		"machinegun":
+			return "Пулемёт"
+		"flamethrower":
+			return "Огнемёт"
+		"barricade":
+			return "Баррикада"
+		"trap":
+			return "Ловушка"
+		"workshop":
+			return "Мастерская"
+		"worker":
+			return "Рабочий"
+		_:
+			return key
+
 func _format_cost(wood_left: int, scrap_left: int, title: String = "") -> String:
 	var parts: PackedStringArray = PackedStringArray()
 	if wood_left > 0:
-		parts.append("Wood %d" % wood_left)
+		parts.append("Дер. %d" % wood_left)
 	if scrap_left > 0:
-		parts.append("Scrap %d" % scrap_left)
+		parts.append("Лом %d" % scrap_left)
 	if parts.is_empty():
-		parts.append("Ready")
-	var header: String = title if not title.is_empty() else building_name
+		parts.append("Готово")
+	var header: String = _display_name(title) if not title.is_empty() else _display_name(building_name)
 	return "%s\n%s" % [header, "  ".join(parts)]
 
 

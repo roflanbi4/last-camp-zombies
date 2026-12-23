@@ -497,7 +497,15 @@ func _on_time_updated(time_left: float, phase: String) -> void:
 
 
 func _on_phase_started(_wave: int) -> void:
-	_phase_label.text = "%s · Волна %d" % [DayNightManager.get_phase_name(), DayNightManager.current_wave]
+	var phase_name: String = DayNightManager.get_phase_name()
+	match phase_name:
+		"DAY":
+			phase_name = "ДЕНЬ"
+		"DUSK":
+			phase_name = "СУМЕРКИ"
+		"NIGHT":
+			phase_name = "НОЧЬ"
+	_phase_label.text = "%s · Волна %d" % [phase_name, DayNightManager.current_wave]
 
 
 func _phase_color(phase: String) -> Color:

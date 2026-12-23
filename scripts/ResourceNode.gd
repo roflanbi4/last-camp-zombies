@@ -21,6 +21,11 @@ const FLOAT_WOOD_COLOR: Color = Color(0.85, 0.62, 0.36)
 const FLOAT_SCRAP_COLOR: Color = Color(0.78, 0.84, 0.9)
 const FLOAT_OFFSET_Y: float = -20.0
 const MINE_SOUND_DB: float = -8.0
+## Тень под основанием ресурса (оврал, полупрозрачный, за визуалом).
+const SHADOW_COLOR: Color = Color(0, 0, 0, 0.35)
+const SHADOW_Z_INDEX: int = -1
+const SHADOW_OVAL_WIDTH: float = 24.0
+const SHADOW_OVAL_HEIGHT: float = 10.0
 
 @export_enum("wood", "scrap") var resource_type: String = "wood"
 ## Максимальный запас ресурса в узле.
@@ -33,6 +38,8 @@ var _is_depleted: bool = false
 var _hit_tween: Tween = null
 var _respawn_timer: Timer = null
 var _default_collision_layer: int = RESOURCES_LAYER_BIT
+## Тень под основанием (Polygon2D овал).
+var _shadow: Polygon2D = null
 
 
 @onready var _visual: Node2D = get_node_or_null("Visual") as Node2D
@@ -46,6 +53,7 @@ func _ready() -> void:
 	add_to_group(resource_type + GROUP_SUFFIX)
 	_respawn_timer = _setup_timer("RespawnTimer", _on_respawn_timeout)
 	_apply_resource_texture()
+	_build_shadow()
 	_set_active(true)
 
 
@@ -127,6 +135,28 @@ func _on_respawn_timeout() -> void:
 	_is_depleted = false
 	_current_amount = max_amount
 	_set_active(true)
+
+
+## Создаёт компактную тень под основанием ресурса (оврал, z_index = -1).
+func _build_shadow() -> void:
+	if _shadow != null:
+		return
+	_shadow = Polygon2D.new()
+	_shadow.name = "Shadow"
+	_shadow.z_index = SHADOW_Z_INDEX
+	_shadow.color = SHADOW_COLOR
+	_shadow.polygon = _make_shadow_oval(SHADOW_OVAL_WIDTH, SHADOW_OVAL_HEIGHT)
+	add_child(_shadow)
+
+
+## Точки овала шириной width и высотой height для тени.
+func _make_shadow_oval(width: float, height: float) -> PackedVector2Array:
+	var points: PackedVector2Array = PackedVector2Array()
+	var segments: int = 12
+	for i in segments:
+		var angle: float = TAU * float(i) / float(segments)
+		points.append(Vector2(cos(angle), sin(angle)) * Vector2(width * 0.5, height * 0.5))
+	return points
 
 
 ## Возвращает Timer с именем node_name: берёт существующий узел или создаёт в коде.

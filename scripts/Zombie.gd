@@ -93,6 +93,11 @@ const GEAR_TEXT_COLOR: Color = Color(1.0, 0.85, 0.35)
 const GEAR_TEXT_OFFSET_Y: float = -26.0
 ## Громкость звука подбора шестерёнки, дБ.
 const GEAR_SOUND_DB: float = -6.0
+## Тень под основанием зомби (оврал, полупрозрачный, за визуалом; масштабируется по типу).
+const SHADOW_COLOR: Color = Color(0, 0, 0, 0.35)
+const SHADOW_Z_INDEX: int = -1
+const SHADOW_OVAL_WIDTH: float = 24.0
+const SHADOW_OVAL_HEIGHT: float = 10.0
 
 ## Тип зомби. Значения: "walker" | "runner" | "spitter" | "brute".
 @export_enum("walker", "runner", "spitter", "brute") var zombie_type: String = "walker"
@@ -138,6 +143,8 @@ var _base_shape_radius: float = ZOMBIE_RADIUS
 ## Итоговый масштаб типа и радиус тела (для расчёта досягаемости атаки).
 var _type_scale: float = 1.0
 var _body_radius: float = ZOMBIE_RADIUS
+## Тень под основанием (Polygon2D овал).
+var _shadow: Polygon2D = null
 
 
 func _ready() -> void:
@@ -151,6 +158,7 @@ func _ready() -> void:
 	if not _configured:
 		_wave = _read_current_wave()
 	_apply_stats()
+	_build_shadow()
 	_build_hp_bar()
 	if not hp_changed.is_connected(_on_hp_changed):
 		hp_changed.connect(_on_hp_changed)
@@ -505,6 +513,8 @@ func _apply_type_visuals() -> void:
 		var circle: CircleShape2D = (_collision_shape.shape as CircleShape2D).duplicate() as CircleShape2D
 		circle.radius = _body_radius
 		_collision_shape.shape = circle
+	if _shadow != null:
+		_shadow.scale = Vector2.ONE * _type_scale
 
 
 ## Номер волны из DayNightManager (когда зомби заспавнен вручную, без configure()).
@@ -542,6 +552,28 @@ func _award_gears() -> void:
 
 
 # --- Полоска HP -------------------------------------------------------------
+
+## Создаёт компактную тень под основанием зомби (оврал, z_index = -1).
+func _build_shadow() -> void:
+	if _shadow != null:
+		return
+	_shadow = Polygon2D.new()
+	_shadow.name = "Shadow"
+	_shadow.z_index = SHADOW_Z_INDEX
+	_shadow.color = SHADOW_COLOR
+	_shadow.polygon = _make_shadow_oval(SHADOW_OVAL_WIDTH, SHADOW_OVAL_HEIGHT)
+	add_child(_shadow)
+
+
+## Точки овала шириной width и высотой height для тени.
+func _make_shadow_oval(width: float, height: float) -> PackedVector2Array:
+	var points: PackedVector2Array = PackedVector2Array()
+	var segments: int = 12
+	for i in segments:
+		var angle: float = TAU * float(i) / float(segments)
+		points.append(Vector2(cos(angle), sin(angle)) * Vector2(width * 0.5, height * 0.5))
+	return points
+
 
 ## Создаёт компактную полоску HP над зомби: ColorRect-фон + цветная заливка.
 ## Изначально скрыта и показывается только при получении урона.

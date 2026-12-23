@@ -33,10 +33,10 @@ const BOLT_WIDTH: float = 2.0
 const ZAP_SOUND_DB: float = -6.0
 ## Цвет полупрозрачной заливки зоны действия ловушки.
 const ZONE_FILL_COLOR: Color = Color(0.2, 0.7, 1.0, 0.16)
-## Цвет яркого контура кольца радиуса действия.
-const ZONE_RING_COLOR: Color = Color(0.45, 0.85, 1.0, 0.85)
+## Цвет тонкого полупрозрачного контура кольца радиуса действия.
+const ZONE_RING_COLOR: Color = Color(0.25, 0.75, 1.0, 0.25)
 ## Толщина контура кольца зоны действия, px.
-const ZONE_RING_WIDTH: float = 2.0
+const ZONE_RING_WIDTH: float = 1.5
 ## Число сегментов аппроксимации окружности.
 const ZONE_RING_SEGMENTS: int = 32
 
