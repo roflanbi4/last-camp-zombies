@@ -13,6 +13,9 @@ const REPAIR_INTERVAL: float = 2.0
 ## Сколько HP восстанавливает один тик ремонта.
 const REPAIR_AMOUNT: int = 15
 
+## Множитель ремонта от уровней улучшения здания (по умолчанию 1.0).
+var repair_multiplier: float = 1.0
+
 var _repair_timer: Timer = null
 
 
@@ -59,7 +62,7 @@ func _on_repair_tick() -> void:
 			continue
 		if node.has_method("is_damaged") and not node.is_damaged():
 			continue
-		node.heal(REPAIR_AMOUNT)
+		node.heal(maxi(roundi(float(REPAIR_AMOUNT) * repair_multiplier), 1))
 
 
 ## Возвращает Timer ремонта с именем "RepairTimer" (берёт существующий или создаёт).

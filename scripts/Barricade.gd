@@ -19,6 +19,14 @@ const HIT_FLASH_TIME: float = 0.12
 const SHAKE_OFFSET: float = 2.5
 const SHAKE_STEP_TIME: float = 0.05
 
+## Компактная полоска HP над баррикадой (создаётся программно в _ready).
+const HP_BAR_WIDTH: float = 32.0
+const HP_BAR_HEIGHT: float = 4.0
+const HP_BAR_OFFSET_Y: float = -16.0
+const HP_BAR_BG_COLOR: Color = Color(0.0, 0.0, 0.0, 0.7)
+const HP_BAR_FULL_COLOR: Color = Color(0.25, 0.9, 0.3, 1.0)
+const HP_BAR_EMPTY_COLOR: Color = Color(0.9, 0.15, 0.15, 1.0)
+
 ## Максимальный запас прочности стены (по балансу — 100 HP).
 @export var max_hp: int = 100
 
@@ -33,6 +41,8 @@ signal destroyed
 var _is_destroyed: bool = false
 var _hit_tween: Tween = null
 var _base_visual_position: Vector2 = Vector2.ZERO
+var _hp_bar: Node2D = null
+var _hp_bar_fill: ColorRect = null
 
 ## Необязательный визуальный узел, который трясётся при ударе.
 @onready var _visual: Node2D = get_node_or_null("Visual") as Node2D
@@ -47,6 +57,9 @@ func _ready() -> void:
 	# Множитель прочности из апгрейдов (GameManager: barricade_hp_mult).
 	max_hp = roundi(float(max_hp) * float(GameManager.get_modifier("barricade_hp_mult", 1.0)))
 	current_hp = max_hp
+	_build_hp_bar()
+	if not hp_changed.is_connected(_on_hp_changed):
+		hp_changed.connect(_on_hp_changed)
 	# Первый hp_changed шлём отложенно: слушатели успевают подключиться в своём _ready.
 	_announce_hp.call_deferred()
 
@@ -56,6 +69,10 @@ func take_damage(amount: int) -> void:
 	if _is_destroyed or amount <= 0:
 		return
 	current_hp = maxi(current_hp - amount, 0)
+	# Полоска HP появляется только при получении урона и обновляется здесь же.
+	if _hp_bar != null:
+		_hp_bar.visible = true
+	_refresh_hp_bar()
 	_play_hit_feedback()
 	hp_changed.emit(current_hp, max_hp)
 	if current_hp <= 0:
@@ -69,6 +86,7 @@ func heal(amount: int) -> void:
 	if current_hp >= max_hp:
 		return
 	current_hp = mini(current_hp + amount, max_hp)
+	_refresh_hp_bar()
 	hp_changed.emit(current_hp, max_hp)
 
 
@@ -127,3 +145,48 @@ func _destroy() -> void:
 
 func _announce_hp() -> void:
 	hp_changed.emit(current_hp, max_hp)
+
+
+# --- Полоска HP -------------------------------------------------------------
+
+## Создаёт компактную полоску HP над баррикадой: ColorRect-фон + цветная заливка.
+## Изначально скрыта и показывается только при получении урона.
+func _build_hp_bar() -> void:
+	if _hp_bar != null:
+		return
+	_hp_bar = Node2D.new()
+	_hp_bar.name = "HpBar"
+	_hp_bar.position = Vector2(0.0, HP_BAR_OFFSET_Y)
+	_hp_bar.z_index = 5
+	_hp_bar.visible = false
+	var origin: Vector2 = Vector2(-HP_BAR_WIDTH * 0.5, -HP_BAR_HEIGHT * 0.5)
+	var bg: ColorRect = ColorRect.new()
+	bg.name = "Background"
+	bg.color = HP_BAR_BG_COLOR
+	bg.position = origin
+	bg.size = Vector2(HP_BAR_WIDTH, HP_BAR_HEIGHT)
+	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hp_bar.add_child(bg)
+	_hp_bar_fill = ColorRect.new()
+	_hp_bar_fill.name = "Fill"
+	_hp_bar_fill.color = HP_BAR_FULL_COLOR
+	_hp_bar_fill.position = origin
+	_hp_bar_fill.size = Vector2(HP_BAR_WIDTH, HP_BAR_HEIGHT)
+	_hp_bar_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hp_bar.add_child(_hp_bar_fill)
+	add_child(_hp_bar)
+	_refresh_hp_bar()
+
+
+## Пересчитывает ширину и цвет заливки по текущему HP (зелёный -> красный).
+func _refresh_hp_bar() -> void:
+	if _hp_bar_fill == null:
+		return
+	var ratio: float = get_hp_ratio()
+	_hp_bar_fill.size = Vector2(HP_BAR_WIDTH * ratio, HP_BAR_HEIGHT)
+	_hp_bar_fill.color = HP_BAR_EMPTY_COLOR.lerp(HP_BAR_FULL_COLOR, ratio)
+
+
+## Реакция на изменение HP (лечение, апгрейд) без принудительного показа полоски.
+func _on_hp_changed(_current_hp: int, _max_hp: int) -> void:
+	_refresh_hp_bar()

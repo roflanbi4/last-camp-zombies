@@ -26,6 +26,7 @@ var _hit_tween: Tween = null
 var _respawn_timer: Timer = null
 var _default_collision_layer: int = RESOURCES_LAYER_BIT
 
+
 @onready var _visual: Node2D = get_node_or_null("Visual") as Node2D
 
 
@@ -72,7 +73,7 @@ func _play_hit_animation() -> void:
 		return
 	if _hit_tween != null and _hit_tween.is_valid():
 		_hit_tween.kill()
-	var base_scale: Vector2 = _visual.scale
+	var base_scale: Vector2 = Vector2.ONE
 	var squashed: Vector2 = Vector2(base_scale.x * SPLAT_SCALE_X, base_scale.y * SPLAT_SCALE_Y)
 	_hit_tween = create_tween()
 	_hit_tween.tween_property(_visual, "scale", squashed, SPLAT_HIT_TIME)

@@ -43,6 +43,14 @@ const GEAR_AMOUNT_BRUTE: int = 15
 const HIT_FLASH_COLOR: Color = Color(1.0, 0.4, 0.4)
 const HIT_FLASH_TIME: float = 0.1
 
+## Компактная полоска HP над зомби (создаётся программно в _ready).
+const HP_BAR_WIDTH: float = 24.0
+const HP_BAR_HEIGHT: float = 4.0
+const HP_BAR_OFFSET_Y: float = -20.0
+const HP_BAR_BG_COLOR: Color = Color(0.0, 0.0, 0.0, 0.7)
+const HP_BAR_FULL_COLOR: Color = Color(0.25, 0.9, 0.3, 1.0)
+const HP_BAR_EMPTY_COLOR: Color = Color(0.9, 0.15, 0.15, 1.0)
+
 ## Тип зомби. Значения: "walker" | "runner" | "spitter" | "brute".
 @export_enum("walker", "runner", "spitter", "brute") var zombie_type: String = "walker"
 
@@ -64,6 +72,8 @@ var _hit_tween: Tween = null
 var _is_dead: bool = false
 var _wave: int = 1
 var _configured: bool = false
+var _hp_bar: Node2D = null
+var _hp_bar_fill: ColorRect = null
 
 
 func _ready() -> void:
@@ -76,6 +86,9 @@ func _ready() -> void:
 	if not _configured:
 		_wave = _read_current_wave()
 	_apply_stats()
+	_build_hp_bar()
+	if not hp_changed.is_connected(_on_hp_changed):
+		hp_changed.connect(_on_hp_changed)
 	# hp_changed шлём отложенно, чтобы слушатели успели подключиться.
 	_announce_hp.call_deferred()
 
@@ -111,6 +124,10 @@ func take_damage(amount: int) -> void:
 	if _is_dead or amount <= 0:
 		return
 	current_hp = maxi(current_hp - amount, 0)
+	# Полоска HP появляется только при получении урона и обновляется здесь же.
+	if _hp_bar != null:
+		_hp_bar.visible = true
+	_refresh_hp_bar()
 	_play_hit_feedback()
 	hp_changed.emit(current_hp, max_hp)
 	if current_hp <= 0:
@@ -278,6 +295,53 @@ func _award_gears() -> void:
 		return
 	var amount: int = GEAR_AMOUNT_BRUTE if is_brute else GEAR_AMOUNT_NORMAL
 	GameManager.add_resource(GameManager.RES_GEARS, amount)
+
+
+# --- Полоска HP -------------------------------------------------------------
+
+## Создаёт компактную полоску HP над зомби: ColorRect-фон + цветная заливка.
+## Изначально скрыта и показывается только при получении урона.
+func _build_hp_bar() -> void:
+	if _hp_bar != null:
+		return
+	_hp_bar = Node2D.new()
+	_hp_bar.name = "HpBar"
+	_hp_bar.position = Vector2(0.0, HP_BAR_OFFSET_Y)
+	_hp_bar.z_index = 5
+	_hp_bar.visible = false
+	var origin: Vector2 = Vector2(-HP_BAR_WIDTH * 0.5, -HP_BAR_HEIGHT * 0.5)
+	var bg: ColorRect = ColorRect.new()
+	bg.name = "Background"
+	bg.color = HP_BAR_BG_COLOR
+	bg.position = origin
+	bg.size = Vector2(HP_BAR_WIDTH, HP_BAR_HEIGHT)
+	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hp_bar.add_child(bg)
+	_hp_bar_fill = ColorRect.new()
+	_hp_bar_fill.name = "Fill"
+	_hp_bar_fill.color = HP_BAR_FULL_COLOR
+	_hp_bar_fill.position = origin
+	_hp_bar_fill.size = Vector2(HP_BAR_WIDTH, HP_BAR_HEIGHT)
+	_hp_bar_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hp_bar.add_child(_hp_bar_fill)
+	add_child(_hp_bar)
+	_refresh_hp_bar()
+
+
+## Пересчитывает ширину и цвет заливки по текущему HP (зелёный -> красный).
+func _refresh_hp_bar() -> void:
+	if _hp_bar_fill == null:
+		return
+	var ratio: float = 0.0
+	if max_hp > 0:
+		ratio = clampf(float(current_hp) / float(max_hp), 0.0, 1.0)
+	_hp_bar_fill.size = Vector2(HP_BAR_WIDTH * ratio, HP_BAR_HEIGHT)
+	_hp_bar_fill.color = HP_BAR_EMPTY_COLOR.lerp(HP_BAR_FULL_COLOR, ratio)
+
+
+## Реакция на изменение HP (например, смена характеристик) без показа полоски.
+func _on_hp_changed(_current_hp: int, _max_hp: int) -> void:
+	_refresh_hp_bar()
 
 
 # --- Фидбек и таймеры -------------------------------------------------------

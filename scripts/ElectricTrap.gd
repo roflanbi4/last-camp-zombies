@@ -25,6 +25,13 @@ const CHAIN_INTERVAL: float = 1.5
 const SLOW_REFRESH_TIME: float = 0.5
 ## Длительность вспышки разряда, сек.
 const LIGHTNING_FADE_TIME: float = 0.25
+## Временные разряды-линии от центра ловушки к каждому поражённому врагу.
+const BOLT_FADE_TIME: float = 0.15
+const BOLT_COLOR: Color = Color(0.45, 0.8, 1.0, 0.9)
+const BOLT_WIDTH: float = 2.0
+
+## Множитель урона цепной молнии от уровней улучшения здания (по умолчанию 1.0).
+var damage_multiplier: float = 1.0
 
 var _chain_timer: Timer = null
 var _slow_timer: Timer = null
@@ -74,9 +81,10 @@ func _on_chain_tick() -> void:
 	var targets: Array[Node2D] = _gather_chain_targets()
 	if targets.is_empty():
 		return
+	var chain_damage: int = maxi(roundi(float(CHAIN_DAMAGE) * damage_multiplier), 1)
 	for target in targets:
 		if target.has_method("take_damage"):
-			target.take_damage(CHAIN_DAMAGE)
+			target.take_damage(chain_damage)
 	_show_lightning(targets)
 
 
@@ -92,8 +100,11 @@ func _gather_chain_targets() -> Array[Node2D]:
 
 
 ## Рисует разряды линиями от ловушки к целям и плавно гасит их.
+## На каждую поражённую цель дополнительно спавнит временный голубой Line2D
+## от центра ловушки к врагу (исчезает через BOLT_FADE_TIME = 0.15 сек).
 func _show_lightning(targets: Array[Node2D]) -> void:
 	_flash()
+	_spawn_bolt_lines(targets)
 	if _lightning == null or not is_inside_tree():
 		return
 	var points: PackedVector2Array = PackedVector2Array()
@@ -106,6 +117,25 @@ func _show_lightning(targets: Array[Node2D]) -> void:
 	_lightning.modulate.a = 1.0
 	_lightning_tween = create_tween()
 	_lightning_tween.tween_property(_lightning, "modulate:a", 0.0, LIGHTNING_FADE_TIME)
+
+
+## Спавнит по временному Line2D на каждую цель: от центра ловушки к врагу.
+func _spawn_bolt_lines(targets: Array[Node2D]) -> void:
+	if not is_inside_tree():
+		return
+	for target in targets:
+		if target == null or not is_instance_valid(target):
+			continue
+		var line: Line2D = Line2D.new()
+		line.name = "Bolt"
+		line.width = BOLT_WIDTH
+		line.default_color = BOLT_COLOR
+		line.z_index = 1
+		line.points = PackedVector2Array([Vector2.ZERO, to_local(target.global_position)])
+		add_child(line)
+		var tween: Tween = line.create_tween()
+		tween.tween_property(line, "modulate:a", 0.0, BOLT_FADE_TIME)
+		tween.tween_callback(line.queue_free)
 
 
 ## Короткая вспышка самой ловушки (фидбек, если нет узла "Lightning").

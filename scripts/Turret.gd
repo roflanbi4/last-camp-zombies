@@ -23,6 +23,13 @@ const ENEMIES_GROUP: String = "enemies"
 ## Половина угла конуса огнемёта, градусы (по 30° в каждую сторону от ствола).
 @export var cone_half_angle_deg: float = 30.0
 
+## Визуал струи огня: полупрозрачный оранжевый конус перед дулом.
+const FLAME_CONE_COLOR: Color = Color(1.0, 0.52, 0.1, 0.45)
+## Время жизни конуса огня (фейд через Tween), сек.
+const FLAME_CONE_FADE_TIME: float = 0.15
+## Количество сегментов дуги конуса (чем больше — тем плавнее край).
+const FLAME_CONE_SEGMENTS: int = 8
+
 var _fire_timer: Timer = null
 var _target: Node2D = null
 ## Текущее направление прицеливания (обновляется при виде врага).
@@ -91,6 +98,7 @@ func _fire_flamethrower() -> void:
 	if aim.length_squared() > 0.0001:
 		_facing = aim.normalized()
 	_aim_head(_facing)
+	_spawn_flame_cone()
 	var range_sq: float = attack_range * attack_range
 	for node in get_tree().get_nodes_in_group(ENEMIES_GROUP):
 		if not (node is Node2D):
@@ -104,6 +112,39 @@ func _fire_flamethrower() -> void:
 		if enemy.has_method("take_damage"):
 			enemy.take_damage(_get_effective_damage())
 	_play_muzzle_flash()
+
+
+## Спавнит временный полупрозрачный оранжевый конус перед дулом и гасит его
+## через FLAME_CONE_FADE_TIME (Tween). Без шейдеров — безопасно для веба.
+func _spawn_flame_cone() -> void:
+	if not is_inside_tree():
+		return
+	var origin: Vector2 = global_position
+	if _muzzle != null and is_instance_valid(_muzzle):
+		origin = _muzzle.global_position
+	var cone: Polygon2D = Polygon2D.new()
+	cone.name = "FlameCone"
+	cone.color = FLAME_CONE_COLOR
+	cone.polygon = _build_cone_points(attack_range, cone_half_angle_deg)
+	cone.z_index = 1
+	_spawn_bullet_parent().add_child(cone)
+	cone.global_position = origin
+	cone.global_rotation = _facing.angle()
+	var tween: Tween = cone.create_tween()
+	tween.tween_property(cone, "modulate:a", 0.0, FLAME_CONE_FADE_TIME)
+	tween.tween_callback(cone.queue_free)
+
+
+## Точки конуса в локальных координатах: вершина в (0,0), дуга радиуса radius
+## от -half_angle до +half_angle вокруг оси +X (ось повёрнута toward _facing).
+func _build_cone_points(radius: float, half_angle_deg: float) -> PackedVector2Array:
+	var points: PackedVector2Array = PackedVector2Array()
+	points.append(Vector2.ZERO)
+	var half: float = deg_to_rad(half_angle_deg)
+	for i in FLAME_CONE_SEGMENTS + 1:
+		var angle: float = lerpf(-half, half, float(i) / float(FLAME_CONE_SEGMENTS))
+		points.append(Vector2(cos(angle), sin(angle)) * radius)
+	return points
 
 
 ## Проверка попадания врага в конус огнемёта: радиус + угол относительно _facing.

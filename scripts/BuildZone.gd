@@ -3,14 +3,19 @@ extends Area2D
 ## Универсальная зона постройки лагеря.
 ##
 ## Пока Player стоит внутри (маска = слой 2, Player), по Timer (0.1с) плавно
-## списывает по 1 единице ресурса (сначала wood, затем scrap) из GameManager
-## через spend_resources(), пока не соберётся полная стоимость текущего уровня.
+## списывает по 1 единице ресурса из GameManager через spend_resources().
+## Оплата независимая: сначала пробуем списать wood, а если дерева не осталось
+## или его не хватает — в тот же такт принимаем scrap (даже при 0 дерева).
 ## По завершении оплаты: спавнит target_scene в родителя, увеличивает общий
-## счётчик построек этого типа и либо убирает зону (is_one_time = true — стены,
-## турели, ловушки), либо сбрасывает прогресс для повторного найма
-## (is_one_time = false — палатка рабочих).
+## счётчик построек этого типа. Для is_one_time = true (стены, турели, ловушки)
+## зона НЕ исчезает, а переходит в режим улучшения этого здания (Ур. 2, Ур. 3...):
+## цена растёт ×1.6 за уровень, урон турелей +25% за уровень, HP баррикады +40%.
+## Для is_one_time = false (палатка рабочих) зона сбрасывает прогресс для
+## повторного найма.
 ##
 ## Цена растёт по формуле: cost = base_cost * pow(cost_multiplier, build_count).
+## В режиме улучшения: cost = base_cost * pow(cost_multiplier, build_count - 1)
+##                             * pow(1.6, building_level).
 ## Группа: "build_zone" (добавляется в _ready).
 
 ## Маска: слой 2 (Player) => бит 2 — реагируем на игрока и рабочих.
@@ -19,6 +24,14 @@ const BUILD_ZONE_GROUP: String = "build_zone"
 
 ## Интервал плавного списания ресурсов, сек.
 const PAY_INTERVAL: float = 0.1
+## Множитель цены за каждый следующий уровень улучшения построенного здания.
+const UPGRADE_COST_MULTIPLIER: float = 1.6
+## Прирост урона турели за уровень улучшения (+25%).
+const TURRET_DAMAGE_UPGRADE: float = 0.25
+## Прирост максимального HP баррикады за уровень улучшения (+40%).
+const BARRICADE_HP_UPGRADE: float = 0.4
+## Прирост эффективности прочих построек (ловушка/мастерская) за уровень (+25%).
+const SUPPORT_UPGRADE: float = 0.25
 
 ## Общий на процесс счётчик построек по типу (ключ — building_name).
 ## Нужен, чтобы одна и та же постройка дорожала при повторных возведениях.
@@ -44,6 +57,10 @@ var _paid_wood: int = 0
 var _paid_scrap: int = 0
 var _is_completed: bool = false
 var _player_inside: bool = false
+## Текущий уровень построенного здания (0 — ещё не построено, 1 — базовое).
+var _building_level: int = 0
+## Ссылка на построенный экземпляр (для улучшения в режиме улучшения).
+var _built_instance: Node = null
 var _pay_timer: Timer = null
 var _label: Label = null
 
@@ -69,12 +86,22 @@ func get_build_count() -> int:
 
 ## Полная стоимость текущего уровня в wood.
 func get_wood_cost() -> int:
-	return roundi(float(base_wood_cost) * pow(cost_multiplier, float(get_build_count())))
+	return roundi(float(base_wood_cost) * _cost_scale())
 
 
 ## Полная стоимость текущего уровня в scrap.
 func get_scrap_cost() -> int:
-	return roundi(float(base_scrap_cost) * pow(cost_multiplier, float(get_build_count())))
+	return roundi(float(base_scrap_cost) * _cost_scale())
+
+
+## Множитель цены: до постройки — рост от общего счётчика построек,
+## в режиме улучшения — ×1.6 за каждый следующий уровень этого здания.
+func _cost_scale() -> float:
+	var count: int = get_build_count()
+	if _building_level > 0:
+		var base_scale: float = pow(cost_multiplier, float(maxi(count - 1, 0)))
+		return base_scale * pow(UPGRADE_COST_MULTIPLIER, float(_building_level))
+	return pow(cost_multiplier, float(count))
 
 
 func get_paid_wood() -> int:
@@ -87,6 +114,26 @@ func get_paid_scrap() -> int:
 
 func is_completed() -> bool:
 	return _is_completed
+
+
+## Текущий уровень построенного здания (0 — ещё не построено, 1 — базовое).
+func get_building_level() -> int:
+	return _building_level
+
+
+## true, если зона уже построила здание и теперь предлагает его улучшение.
+func is_upgrade_mode() -> bool:
+	return _building_level > 0
+
+
+## Уровень, который будет получен после следующей оплаты (1 — первая постройка).
+func get_next_level() -> int:
+	return _building_level + 1
+
+
+## Построенный экземпляр (null, пока здание не возведено).
+func get_built_instance() -> Node:
+	return _built_instance
 
 
 # --- Зона / таймер ----------------------------------------------------------
@@ -109,6 +156,8 @@ func _on_body_exited(body: Node2D) -> void:
 
 
 ## Один тик оплаты: списывает не более 1 единицы ресурса за такт.
+## Оплата независимая: если дерево ещё нужно и оно есть — списываем дерево;
+## иначе (дерева нет или оно уже оплачено) в тот же такт списываем лом.
 func _on_pay_tick() -> void:
 	if _is_completed:
 		return
@@ -117,18 +166,18 @@ func _on_pay_tick() -> void:
 		if _pay_timer != null:
 			_pay_timer.stop()
 		return
-	if _paid_wood < get_wood_cost():
-		if GameManager.spend_resources(1, 0):
-			_paid_wood += 1
-			_refresh_label()
-		return
-	if _paid_scrap < get_scrap_cost():
-		if GameManager.spend_resources(0, 1):
-			_paid_scrap += 1
-			_refresh_label()
-		return
+	var paid_something: bool = false
+	if _paid_wood < get_wood_cost() and GameManager.spend_resources(1, 0):
+		_paid_wood += 1
+		paid_something = true
+	elif _paid_scrap < get_scrap_cost() and GameManager.spend_resources(0, 1):
+		_paid_scrap += 1
+		paid_something = true
+	if paid_something:
+		_refresh_label()
 	# Вся стоимость собрана.
-	_complete()
+	if _paid_wood >= get_wood_cost() and _paid_scrap >= get_scrap_cost():
+		_complete()
 
 
 # --- Завершение постройки ---------------------------------------------------
@@ -137,32 +186,85 @@ func _complete() -> void:
 	_is_completed = true
 	if _pay_timer != null:
 		_pay_timer.stop()
-	_spawn_building()
-	_register_build()
-	if is_one_time:
-		_consume_zone()
-	else:
-		_reset_progress()
+	if _building_level <= 0:
+		# Первое возведение здания.
+		_built_instance = _spawn_building()
+		_register_build()
+		if is_one_time:
+			# Зона не исчезает: переходим в режим улучшения этого здания.
+			_building_level = 1
+			_enter_upgrade_mode()
+		else:
+			# Многоразовая зона (найм рабочих): сбрасываем прогресс.
+			_built_instance = null
+			_reset_progress()
+		return
+	# Режим улучшения: повышаем уровень построенного здания и применяем бонус.
+	_building_level += 1
+	_apply_building_upgrade()
+	_enter_upgrade_mode()
 
 
-## Спавнит целевую сцену в родителя зоны на её позиции.
-func _spawn_building() -> void:
+## Спавнит целевую сцену в родителя зоны на её позиции. Возвращает экземпляр.
+func _spawn_building() -> Node:
 	if target_scene == null:
 		push_warning("BuildZone '%s': target_scene не назначена." % building_name)
-		return
+		return null
 	var target_parent: Node = get_parent()
 	if target_parent == null:
 		push_warning("BuildZone '%s': нет родителя для спавна." % building_name)
-		return
+		return null
 	var instance: Node = target_scene.instantiate()
 	if instance is Node2D:
 		(instance as Node2D).position = position
 	target_parent.add_child(instance)
+	return instance
 
 
 ## Увеличивает счётчик построек этого типа для пересчёта следующей цены.
 func _register_build() -> void:
 	_build_counts[building_name] = get_build_count() + 1
+
+
+## Режим улучшения: зона остаётся на месте и копит ресурсы на следующий уровень.
+func _enter_upgrade_mode() -> void:
+	_is_completed = false
+	_paid_wood = 0
+	_paid_scrap = 0
+	_refresh_label()
+	if _player_inside and _pay_timer != null:
+		_pay_timer.start()
+
+
+## Применяет бонус за новый уровень к построенному зданию.
+## Турели: +25% урона за уровень. Баррикады: +40% max HP за уровень.
+## Ловушка/мастерская: +25% к их профильному параметру за уровень.
+func _apply_building_upgrade() -> void:
+	if _built_instance == null or not is_instance_valid(_built_instance):
+		# Здание разрушено — отстраиваем заново, бонус уровня применится ниже.
+		_built_instance = _spawn_building()
+	if _built_instance == null or not is_instance_valid(_built_instance):
+		return
+	if _built_instance is Turret:
+		var turret: Turret = _built_instance as Turret
+		turret.damage = maxi(roundi(float(turret.damage) * (1.0 + TURRET_DAMAGE_UPGRADE)), 1)
+		return
+	if _built_instance is Barricade:
+		var wall: Barricade = _built_instance as Barricade
+		var old_max: int = wall.max_hp
+		var new_max: int = maxi(roundi(float(old_max) * (1.0 + BARRICADE_HP_UPGRADE)), old_max + 1)
+		wall.max_hp = new_max
+		wall.current_hp = mini(wall.current_hp + (new_max - old_max), new_max)
+		wall.hp_changed.emit(wall.current_hp, wall.max_hp)
+		return
+	if _built_instance is ElectricTrap:
+		var trap: ElectricTrap = _built_instance as ElectricTrap
+		trap.damage_multiplier = float(trap.damage_multiplier) * (1.0 + SUPPORT_UPGRADE)
+		return
+	if _built_instance is Workshop:
+		var workshop: Workshop = _built_instance as Workshop
+		workshop.repair_multiplier = float(workshop.repair_multiplier) * (1.0 + SUPPORT_UPGRADE)
+		return
 
 
 ## Одноразовая зона: убираемся после постройки.
@@ -191,10 +293,14 @@ func _refresh_label() -> void:
 		return
 	var wood_left: int = maxi(get_wood_cost() - _paid_wood, 0)
 	var scrap_left: int = maxi(get_scrap_cost() - _paid_scrap, 0)
-	_label.text = _format_cost(wood_left, scrap_left)
+	var title: String = building_name
+	if _building_level > 0:
+		# В режиме улучшения показываем целевой уровень (Ур. 2, Ур. 3...).
+		title = "%s Ур.%d" % [building_name, _building_level + 1]
+	_label.text = _format_cost(wood_left, scrap_left, title)
 
 
-func _format_cost(wood_left: int, scrap_left: int) -> String:
+func _format_cost(wood_left: int, scrap_left: int, title: String = "") -> String:
 	var parts: PackedStringArray = PackedStringArray()
 	if wood_left > 0:
 		parts.append("Wood %d" % wood_left)
@@ -202,7 +308,8 @@ func _format_cost(wood_left: int, scrap_left: int) -> String:
 		parts.append("Scrap %d" % scrap_left)
 	if parts.is_empty():
 		parts.append("Ready")
-	return "%s\n%s" % [building_name, "  ".join(parts)]
+	var header: String = title if not title.is_empty() else building_name
+	return "%s\n%s" % [header, "  ".join(parts)]
 
 
 ## Ищет узел Label: сначала по именам "Label"/"CostLabel", затем любой дочерний.
