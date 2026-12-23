@@ -371,10 +371,10 @@ func _refresh_label() -> void:
 		return
 	var wood_left: int = maxi(get_wood_cost() - _paid_wood, 0)
 	var scrap_left: int = maxi(get_scrap_cost() - _paid_scrap, 0)
-	var title: String = building_name
+	var title: String = _display_name(building_name)
 	if _building_level > 0:
 		# В режиме улучшения показываем целевой уровень (Ур. 2, Ур. 3...).
-		title = "%s Ур.%d" % [building_name, _building_level + 1]
+		title = "%s Ур.%d" % [_display_name(building_name), _building_level + 1]
 	_label.text = _format_cost(wood_left, scrap_left, title)
 
 

@@ -20,11 +20,11 @@ const MIN_RADIUS: float = 230.0
 ## Внешний радиус кольца: в пределах карты (Ground 4096x4096, запас до края).
 const MAX_RADIUS: float = 900.0
 ## Разброс масштаба спрайта — чтобы одинаковые пропсы не выглядели клонами.
-const MIN_SCALE: float = 0.8
-const MAX_SCALE: float = 1.25
-## Затемнение (0.82..1.0): декор чуть темнее игровых объектов — читается как фон.
-const DARKEN_MIN: float = 0.82
-const DARKEN_MAX: float = 1.0
+const MIN_SCALE: float = 0.65
+const MAX_SCALE: float = 0.88
+## Затемнение (0.72 uniform): декор уходит на задний план, не путается с металлоломом.
+const DARKEN_MIN: float = 0.55
+const DARKEN_MAX: float = 0.55
 ## Слой отрисовки: под всеми игровыми объектами, над землёй (Ground z = -100).
 const Z_INDEX: int = -10
 
@@ -58,8 +58,7 @@ func _spawn_one(textures: Array[Texture2D], rng: RandomNumberGenerator) -> void:
 	sprite.texture = textures[rng.randi_range(0, textures.size() - 1)]
 	sprite.position = _random_position(rng)
 	sprite.scale = Vector2.ONE * rng.randf_range(MIN_SCALE, MAX_SCALE)
-	var shade: float = rng.randf_range(DARKEN_MIN, DARKEN_MAX)
-	sprite.modulate = Color(shade, shade, shade, 1.0)
+	sprite.modulate = Color(0.55, 0.55, 0.60, 0.72)
 	sprite.flip_h = rng.randf() < 0.5
 	sprite.z_index = Z_INDEX
 	add_child(sprite)

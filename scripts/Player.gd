@@ -76,9 +76,9 @@ const SHADOW_OVAL_HEIGHT: float = 8.0
 ## Разведдрон: летит по орбите вокруг игрока, когда модуль has_drone_module активен.
 const DRONE_ORBIT_RADIUS: float = 34.0
 const DRONE_ORBIT_SPEED: float = 2.5
-const DRONE_BODY_SIZE: float = 10.0
+const DRONE_TEXTURE_PATH: String = "res://assets/sprites/drone.png"
+const DRONE_BODY_SCALE: float = 0.45
 const DRONE_LIGHT_SIZE: float = 5.0
-const DRONE_BODY_COLOR: Color = Color(0.62, 0.64, 0.70, 0.95)
 const DRONE_LIGHT_COLOR: Color = Color(0.35, 0.75, 1.0, 1.0)
 
 @export var move_speed: float = 160.0
@@ -125,9 +125,9 @@ var _hp_bar_fill: ColorRect = null
 var _walk_time: float = 0.0
 ## Тень под ногами (Polygon2D овал).
 var _shadow: Polygon2D = null
-## Разведдрон: узел-тело, серый корпус, мигающий синий огонёк.
+## Разведдрон: узел-тело, пиксельный спрайт корпуса, мигающий синий огонёк.
 var _drone: Node2D = null
-var _drone_body: ColorRect = null
+var _drone_body: Sprite2D = null
 var _drone_light: ColorRect = null
 ## Текущий угол на орбите и фаза мигания огонька.
 var _drone_orbit_angle: float = 0.0
@@ -214,7 +214,7 @@ func _make_shadow_oval(width: float, height: float) -> PackedVector2Array:
 	return points
 
 
-## Программно создаёт визуал Разведдрона: серый пиксельный корпус + мигающий синий огонёк.
+## Программно создаёт визуал Разведдрона: пиксельный спрайт корпуса + мигающий синий огонёк.
 ## Дрон виден только когда модуль has_drone_module активен (карта или ящик).
 func _setup_drone_visual() -> void:
 	if _drone != null:
@@ -226,12 +226,15 @@ func _setup_drone_visual() -> void:
 	_drone.z_index = 4
 	_drone.visible = has_module and not is_dead
 
-	# Серый пиксельный корпус дрона.
-	_drone_body = ColorRect.new()
+	# Пиксельный корпус дрона из Sprite2D с текстурой drone.png.
+	_drone_body = Sprite2D.new()
 	_drone_body.name = "Body"
-	_drone_body.color = DRONE_BODY_COLOR
-	_drone_body.size = Vector2(DRONE_BODY_SIZE, DRONE_BODY_SIZE)
-	_drone_body.position = Vector2(-DRONE_BODY_SIZE * 0.5, -DRONE_BODY_SIZE * 0.5)
+	var tex: Texture2D = load(DRONE_TEXTURE_PATH) as Texture2D
+	if tex != null:
+		_drone_body.texture = tex
+		_drone_body.scale = Vector2.ONE * DRONE_BODY_SCALE
+		_drone_body.offset = tex.get_size() * 0.5
+	_drone_body.position = Vector2.ZERO
 	_drone.add_child(_drone_body)
 
 	# Мигающий голубый огонёк в центре корпуса.
@@ -240,7 +243,7 @@ func _setup_drone_visual() -> void:
 	_drone_light.color = DRONE_LIGHT_COLOR
 	_drone_light.size = Vector2(DRONE_LIGHT_SIZE, DRONE_LIGHT_SIZE)
 	_drone_light.position = Vector2(-DRONE_LIGHT_SIZE * 0.5, -DRONE_LIGHT_SIZE * 0.5)
-	_drone_body.add_child(_drone_light)
+	_drone.add_child(_drone_light)
 
 	add_child(_drone)
 
