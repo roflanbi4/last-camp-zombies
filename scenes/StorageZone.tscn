@@ -1,4 +1,4 @@
-[gd_scene format=3]
+[gd_scene format=3 uid="uid://bgstk78c5er32"]
 
 [ext_resource type="Script" uid="uid://sjia0el02xuj" path="res://scripts/StorageZone.gd" id="1_script"]
 [ext_resource type="Texture2D" uid="uid://5cwqjm6ncbfq" path="res://icon.svg" id="2_icon"]
@@ -6,13 +6,15 @@
 [sub_resource type="RectangleShape2D" id="RectangleShape2D_storage"]
 size = Vector2(80, 80)
 
-[node name="StorageZone" type="Area2D"]
+[node name="StorageZone" type="Area2D" unique_id=1271440529]
+collision_layer = 0
+collision_mask = 2
 script = ExtResource("1_script")
 
-[node name="Sprite2D" type="Sprite2D" parent="."]
-texture = ExtResource("2_icon")
-scale = Vector2(0.6, 0.6)
+[node name="Sprite2D" type="Sprite2D" parent="." unique_id=1690294396]
 modulate = Color(0.8, 0.7, 0.3, 0.6)
+scale = Vector2(0.6, 0.6)
+texture = ExtResource("2_icon")
 
-[node name="CollisionShape2D" type="CollisionShape2D" parent="."]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="." unique_id=1791410288]
 shape = SubResource("RectangleShape2D_storage")

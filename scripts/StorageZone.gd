@@ -32,6 +32,7 @@ func _setup_timer(node_name: String) -> Timer:
 	timer.wait_time = drain_interval
 	timer.one_shot = false
 	timer.autostart = true
+	timer.start()
 	if not timer.timeout.is_connected(_on_drain_tick):
 		timer.timeout.connect(_on_drain_tick)
 	return timer
@@ -52,11 +53,9 @@ func _drain_body(body: Node2D) -> void:
 
 ## Сливает один тип ресурса пачкой (одно начисление => один сигнал).
 func _drain_type(body: Node2D, res_type: String) -> void:
-	var taken: int = 0
-	while _take_one(body, res_type):
-		taken += 1
-	if taken > 0:
-		GameManager.add_resource(res_type, taken)
+	if _take_one(body, res_type):
+		GameManager.add_resource(res_type, 1)
+
 
 
 func _take_one(body: Node2D, res_type: String) -> bool:
