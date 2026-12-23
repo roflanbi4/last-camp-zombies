@@ -1,0 +1,251 @@
+extends Node
+## SoundManager — автолоад с процедурными ретро-звуками (без внешних аудиофайлов).
+##
+## При старте синтезирует короткие 16-битные моно-эффекты в AudioStreamWAV
+## (mix_rate = 22050 Гц): выстрел пулемёта, удар топора по дереву, звон по
+## металлу, шипение огнемёта, разряд молнии, постройка здания, подбор шестерёнки.
+## Звуки проигрываются через пул AudioStreamPlayer (round-robin), чтобы
+## одновременные выстрелы не обрезали друг друга.
+##
+## Регистрация: Project Settings -> Globals -> Autoload -> "SoundManager"
+## (res://scripts/SoundManager.gd). Файл-автолоад намеренно без class_name.
+##
+## Глобальное отключение звука при рекламе делает YandexSDK через
+## AudioServer.set_bus_mute(0, true); play() в этом случае молчит и не трогает
+## шину (не снимает mute).
+
+## Частота дискретизации генерируемых звуков, Гц (ретро-качество, малый вес).
+const MIX_RATE: int = 22050
+## Размер пула плееров: сколько звуков может звучать одновременно.
+const PLAYER_POOL_SIZE: int = 12
+## Фиксированный seed генератора шума: звуки одинаковы между запусками.
+const RNG_SEED: int = 20251223
+## Шина Master (индекс 0) — её mute-ит YandexSDK на время рекламы.
+const MASTER_BUS_INDEX: int = 0
+
+## Металлические партиалы для звона (частоты, скорости затухания, амплитуды).
+const CLANK_FREQS: Array[float] = [740.0, 1187.0, 1723.0, 2460.0]
+const CLANK_DECAYS: Array[float] = [15.0, 21.0, 27.0, 36.0]
+const CLANK_AMPS: Array[float] = [0.45, 0.32, 0.2, 0.1]
+
+## Имена всех звуков (ключи словаря _streams).
+const SOUND_NAMES: Array[String] = ["shoot", "chop", "clank", "flame", "zap", "build", "gear"]
+
+var _streams: Dictionary = {}
+var _players: Array[AudioStreamPlayer] = []
+var _next_player: int = 0
+var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
+
+
+func _ready() -> void:
+	# Звук должен доживать хвост даже при короткой паузе дерева.
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	_rng.seed = RNG_SEED
+	_build_streams()
+	_build_player_pool()
+
+
+# --- Публичный API ----------------------------------------------------------
+
+## Проигрывает звук по имени. volume_db — громкость (дБ), pitch_variation —
+## случайный разброс высоты тона (±доля), чтобы повторы не звучали одинаково.
+## Молчит, если шина Master замьючена (например, во время показа рекламы).
+func play(sound_name: String, volume_db: float = 0.0, pitch_variation: float = 0.05) -> void:
+	if is_master_muted():
+		return
+	var stream: AudioStreamWAV = _streams.get(sound_name, null) as AudioStreamWAV
+	if stream == null:
+		push_warning("SoundManager.play(): неизвестный звук '%s'." % sound_name)
+		return
+	if _players.is_empty():
+		return
+	var player: AudioStreamPlayer = _players[_next_player]
+	_next_player = (_next_player + 1) % _players.size()
+	player.stream = stream
+	player.volume_db = volume_db
+	player.pitch_scale = 1.0 + _rng.randf_range(-pitch_variation, pitch_variation)
+	player.play()
+
+
+## Есть ли звук с таким именем (для проверок/тестов).
+func has_sound(sound_name: String) -> bool:
+	return _streams.has(sound_name)
+
+
+## Синтезированный поток по имени (null, если имени нет). Для проверок/тестов.
+func get_stream(sound_name: String) -> AudioStreamWAV:
+	return _streams.get(sound_name, null) as AudioStreamWAV
+
+
+## Замьючена ли главная шина (звук отключён, например, рекламой).
+func is_master_muted() -> bool:
+	return AudioServer.is_bus_mute(MASTER_BUS_INDEX)
+
+
+## Ручное вкл/выкл звука через шину Master (тот же механизм, что у YandexSDK).
+func set_master_muted(muted: bool) -> void:
+	AudioServer.set_bus_mute(MASTER_BUS_INDEX, muted)
+
+
+## Останавливает все звучащие эффекты (например, при переходе в меню).
+func stop_all() -> void:
+	for player in _players:
+		player.stop()
+
+
+# --- Пул плееров ------------------------------------------------------------
+
+func _build_player_pool() -> void:
+	for i in PLAYER_POOL_SIZE:
+		var player: AudioStreamPlayer = AudioStreamPlayer.new()
+		player.name = "Voice%d" % i
+		player.bus = "Master"
+		add_child(player)
+		_players.append(player)
+
+
+# --- Синтез звуков ----------------------------------------------------------
+
+func _build_streams() -> void:
+	_streams["shoot"] = _make_shoot()
+	_streams["chop"] = _make_chop()
+	_streams["clank"] = _make_clank()
+	_streams["flame"] = _make_flame()
+	_streams["zap"] = _make_zap()
+	_streams["build"] = _make_build()
+	_streams["gear"] = _make_gear()
+
+
+## Пустой буфер нужной длительности (сек).
+func _alloc(duration: float) -> PackedFloat32Array:
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	samples.resize(int(ceil(duration * float(MIX_RATE))))
+	samples.fill(0.0)
+	return samples
+
+
+## Белый шум в диапазоне -1..1 (детерминированный — из _rng).
+func _noise() -> float:
+	return _rng.randf_range(-1.0, 1.0)
+
+
+## Дешёвая треугольная волна: мягче синуса, «ретро»-тембр.
+func _triangle(t: float, freq: float) -> float:
+	return absf(fposmod(t * freq, 1.0) * 4.0 - 2.0) - 1.0
+
+
+## Упаковка float-сэмплов (-1..1) в 16-битный моно WAV-поток.
+func _make_stream(samples: PackedFloat32Array) -> AudioStreamWAV:
+	var bytes: PackedByteArray = PackedByteArray()
+	bytes.resize(samples.size() * 2)
+	for i in samples.size():
+		var value: float = clampf(samples[i], -1.0, 1.0)
+		bytes.encode_s16(i * 2, int(roundf(value * 32767.0)))
+	var stream: AudioStreamWAV = AudioStreamWAV.new()
+	stream.format = AudioStreamWAV.FORMAT_16_BITS
+	stream.mix_rate = MIX_RATE
+	stream.stereo = false
+	stream.loop_mode = AudioStreamWAV.LOOP_DISABLED
+	stream.data = bytes
+	return stream
+
+
+## Выстрел пулемёта: короткий шумовой щелчок + падающий по тону «удар».
+func _make_shoot() -> AudioStreamWAV:
+	var samples: PackedFloat32Array = _alloc(0.12)
+	for i in samples.size():
+		var t: float = float(i) / float(MIX_RATE)
+		var crack: float = _noise() * exp(-t * 60.0) * 0.55
+		var body: float = sin(TAU * (170.0 * exp(-t * 20.0)) * t) * exp(-t * 34.0) * 0.65
+		samples[i] = crack + body
+	return _make_stream(samples)
+
+
+## Удар топора по дереву: низкий глухой «тук» + короткий треск щепы.
+func _make_chop() -> AudioStreamWAV:
+	var samples: PackedFloat32Array = _alloc(0.15)
+	for i in samples.size():
+		var t: float = float(i) / float(MIX_RATE)
+		var thud: float = sin(TAU * (120.0 * exp(-t * 9.0) + 55.0) * t) * exp(-t * 24.0) * 0.8
+		var click: float = _noise() * exp(-t * 110.0) * 0.5
+		var crack: float = sin(TAU * 390.0 * t) * exp(-t * 60.0) * 0.3
+		samples[i] = thud + click + crack
+	return _make_stream(samples)
+
+
+## Звон по металлу: негармонические партиалы с разным затуханием + щелчок.
+func _make_clank() -> AudioStreamWAV:
+	var samples: PackedFloat32Array = _alloc(0.28)
+	for i in samples.size():
+		var t: float = float(i) / float(MIX_RATE)
+		var s: float = _noise() * exp(-t * 90.0) * 0.3
+		for k in CLANK_FREQS.size():
+			s += sin(TAU * CLANK_FREQS[k] * t) * exp(-t * CLANK_DECAYS[k]) * CLANK_AMPS[k]
+		samples[i] = s
+	return _make_stream(samples)
+
+
+## Шипение огнемёта: низкочастотный отфильтрованный шум с «дыханием» и
+## плавным появлением/затуханием.
+func _make_flame() -> AudioStreamWAV:
+	var samples: PackedFloat32Array = _alloc(0.42)
+	var lp: float = 0.0
+	for i in samples.size():
+		var t: float = float(i) / float(MIX_RATE)
+		lp += (_noise() - lp) * 0.14
+		var attack: float = clampf(t / 0.04, 0.0, 1.0)
+		var release: float = clampf((0.42 - t) / 0.18, 0.0, 1.0)
+		var wobble: float = 0.72 + 0.28 * sin(TAU * 17.0 * t)
+		samples[i] = lp * attack * release * wobble * 2.6
+	return _make_stream(samples)
+
+
+## Разряд молнии: высокий падающий «жужжащий» тон + шипение, рваное гейтирование.
+func _make_zap() -> AudioStreamWAV:
+	var samples: PackedFloat32Array = _alloc(0.22)
+	var gate: float = 1.0
+	for i in samples.size():
+		var t: float = float(i) / float(MIX_RATE)
+		# Резкие провалы громкости примерно каждые 2 мс — треск разряда.
+		if i % 48 == 0:
+			gate = 1.0 if _rng.randf() < 0.72 else 0.25
+		var env: float = exp(-t * 11.0)
+		var buzz: float = _triangle(t, 1400.0 - 3200.0 * t) * 0.45
+		var hiss: float = _noise() * 0.5
+		samples[i] = (buzz + hiss) * env * gate
+	return _make_stream(samples)
+
+
+## Постройка здания: глухой «стук» установки + два восходящих сигнала (C5 -> G5).
+func _make_build() -> AudioStreamWAV:
+	var samples: PackedFloat32Array = _alloc(0.36)
+	for i in samples.size():
+		var t: float = float(i) / float(MIX_RATE)
+		var s: float = 0.0
+		if t < 0.09:
+			s = _triangle(t, 110.0) * exp(-t * 28.0) * 0.85
+			s += _noise() * exp(-t * 80.0) * 0.3
+		elif t < 0.20:
+			var lt: float = t - 0.09
+			s = _triangle(lt, 523.25) * exp(-lt * 9.0) * 0.42
+		else:
+			var lt2: float = t - 0.20
+			s = _triangle(lt2, 783.99) * exp(-lt2 * 7.0) * 0.42
+		samples[i] = s
+	return _make_stream(samples)
+
+
+## Подбор шестерёнки: два быстрых ярких «динь» (C6 -> G6).
+func _make_gear() -> AudioStreamWAV:
+	var samples: PackedFloat32Array = _alloc(0.22)
+	for i in samples.size():
+		var t: float = float(i) / float(MIX_RATE)
+		var s: float = 0.0
+		if t < 0.075:
+			s = (_triangle(t, 1046.5) * 0.5 + sin(TAU * 1046.5 * t) * 0.5) * exp(-t * 14.0) * 0.45
+		else:
+			var lt: float = t - 0.075
+			s = (_triangle(lt, 1568.0) * 0.5 + sin(TAU * 1568.0 * lt) * 0.5) * exp(-lt * 11.0) * 0.45
+		samples[i] = s
+	return _make_stream(samples)
+

@@ -29,6 +29,8 @@ const LIGHTNING_FADE_TIME: float = 0.25
 const BOLT_FADE_TIME: float = 0.15
 const BOLT_COLOR: Color = Color(0.45, 0.8, 1.0, 0.9)
 const BOLT_WIDTH: float = 2.0
+## Громкость звука разряда цепной молнии, дБ.
+const ZAP_SOUND_DB: float = -6.0
 ## Цвет полупрозрачной заливки зоны действия ловушки.
 const ZONE_FILL_COLOR: Color = Color(0.2, 0.7, 1.0, 0.16)
 ## Цвет яркого контура кольца радиуса действия.
@@ -150,6 +152,7 @@ func _on_chain_tick() -> void:
 	for target in targets:
 		if target.has_method("take_damage"):
 			target.take_damage(chain_damage)
+	SoundManager.play("zap", ZAP_SOUND_DB)
 	_show_lightning(targets)
 
 

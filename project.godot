@@ -20,6 +20,7 @@ config/icon="res://assets/sprites/player.png"
 YandexSDK="*res://scripts/YandexSDK.gd"
 GameManager="*uid://ceiibcnpwi50f"
 DayNightManager="*uid://d2kdsy75u4ynx"
+SoundManager="*res://scripts/SoundManager.gd"
 
 [display]
 

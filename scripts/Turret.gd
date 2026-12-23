@@ -40,6 +40,9 @@ const AIM_LERP_SPEED: float = 12.0
 const RECOIL_DISTANCE: float = 4.0
 const RECOIL_BACK_TIME: float = 0.05
 const RECOIL_RETURN_TIME: float = 0.12
+## Громкость звуков стрельбы турели, дБ.
+const MACHINEGUN_SOUND_DB: float = -5.0
+const FLAME_SOUND_DB: float = -7.0
 
 var _fire_timer: Timer = null
 var _target: Node2D = null
@@ -131,6 +134,7 @@ func _fire_machinegun() -> void:
 		(instance as Node2D).global_position = global_position
 	if instance is Bullet:
 		(instance as Bullet).launch(_facing, _get_effective_damage())
+	SoundManager.play("shoot", MACHINEGUN_SOUND_DB)
 	_play_muzzle_flash()
 	_play_recoil()
 
@@ -145,6 +149,7 @@ func _fire_flamethrower() -> void:
 		_facing = aim.normalized()
 	_aim_head(_facing)
 	_spawn_flame_cone()
+	SoundManager.play("flame", FLAME_SOUND_DB)
 	var range_sq: float = attack_range * attack_range
 	for node in get_tree().get_nodes_in_group(ENEMIES_GROUP):
 		if not (node is Node2D):

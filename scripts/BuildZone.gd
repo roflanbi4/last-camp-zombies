@@ -44,6 +44,8 @@ const LABEL_FONT_SIZE: int = 13
 const LABEL_OUTLINE_SIZE: int = 3
 ## Цвет обводки шрифта подписи (тёмная, почти чёрная).
 const LABEL_OUTLINE_COLOR: Color = Color(0.0, 0.0, 0.0, 0.9)
+## Громкость звука завершения постройки, дБ.
+const BUILD_SOUND_DB: float = -4.0
 
 ## Общий на процесс счётчик построек по типу (ключ — building_name).
 ## Нужен, чтобы одна и та же постройка дорожала при повторных возведениях.
@@ -216,6 +218,7 @@ func _on_pay_tick() -> void:
 
 func _complete() -> void:
 	_is_completed = true
+	SoundManager.play("build", BUILD_SOUND_DB)
 	if _pay_timer != null:
 		_pay_timer.stop()
 	if _building_level <= 0:

@@ -86,6 +86,13 @@ const HP_BAR_OFFSET_Y: float = -20.0
 const HP_BAR_BG_COLOR: Color = Color(0.0, 0.0, 0.0, 0.7)
 const HP_BAR_FULL_COLOR: Color = Color(0.25, 0.9, 0.3, 1.0)
 const HP_BAR_EMPTY_COLOR: Color = Color(0.9, 0.15, 0.15, 1.0)
+## Всплывающий текст урона (-N) и награды-шестерёнок (+N ⚙) над зомби.
+const DAMAGE_TEXT_COLOR: Color = Color(1.0, 0.4, 0.35)
+const DAMAGE_TEXT_OFFSET_Y: float = -24.0
+const GEAR_TEXT_COLOR: Color = Color(1.0, 0.85, 0.35)
+const GEAR_TEXT_OFFSET_Y: float = -26.0
+## Громкость звука подбора шестерёнки, дБ.
+const GEAR_SOUND_DB: float = -6.0
 
 ## Тип зомби. Значения: "walker" | "runner" | "spitter" | "brute".
 @export_enum("walker", "runner", "spitter", "brute") var zombie_type: String = "walker"
@@ -202,6 +209,8 @@ func take_damage(amount: int) -> void:
 		_hp_bar.visible = true
 	_refresh_hp_bar()
 	_play_hit_feedback()
+	# Всплывающий «-N» над зомби (спавним в родителя, чтобы текст пережил queue_free).
+	FloatingText.spawn(get_parent(), global_position + Vector2(0.0, DAMAGE_TEXT_OFFSET_Y), "-%d" % amount, DAMAGE_TEXT_COLOR)
 	hp_changed.emit(current_hp, max_hp)
 	if current_hp <= 0:
 		_die()
@@ -527,6 +536,9 @@ func _award_gears() -> void:
 		return
 	var amount: int = GEAR_AMOUNT_BRUTE if is_brute else GEAR_AMOUNT_NORMAL
 	GameManager.add_resource(GameManager.RES_GEARS, amount)
+	# Всплывающий «+N ⚙» и звук подбора шестерёнки (в родителя — зомби умирает).
+	FloatingText.spawn(get_parent(), global_position + Vector2(0.0, GEAR_TEXT_OFFSET_Y), "+%d ⚙" % amount, GEAR_TEXT_COLOR)
+	SoundManager.play("gear", GEAR_SOUND_DB)
 
 
 # --- Полоска HP -------------------------------------------------------------

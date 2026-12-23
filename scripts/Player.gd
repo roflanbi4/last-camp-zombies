@@ -52,6 +52,10 @@ const HP_BAR_OFFSET_Y: float = -22.0
 const HP_BAR_BG_COLOR: Color = Color(0.0, 0.0, 0.0, 0.7)
 const HP_BAR_FULL_COLOR: Color = Color(0.25, 0.9, 0.3, 1.0)
 const HP_BAR_EMPTY_COLOR: Color = Color(0.9, 0.15, 0.15, 1.0)
+## Всплывающий текст урона игрока и громкость звука автострельбы.
+const DAMAGE_TEXT_COLOR: Color = Color(1.0, 0.35, 0.3)
+const DAMAGE_TEXT_OFFSET_Y: float = -26.0
+const AUTO_FIRE_SOUND_DB: float = -10.0
 
 @export var move_speed: float = 160.0
 ## Интервал авто-добычи, сек (синхронизирован с GatherTimer).
@@ -185,6 +189,8 @@ func take_damage(amount: int) -> void:
 		return
 	current_hp = maxi(current_hp - amount, 0)
 	_refresh_hp_bar()
+	# Всплывающий «-N» над игроком при получении урона.
+	FloatingText.spawn(get_parent(), global_position + Vector2(0.0, DAMAGE_TEXT_OFFSET_Y), "-%d" % amount, DAMAGE_TEXT_COLOR)
 	if current_hp <= 0:
 		_die()
 		return
@@ -487,6 +493,7 @@ func _on_auto_fire_tick() -> void:
 		(instance as Node2D).global_position = global_position
 	if instance is Bullet:
 		(instance as Bullet).launch(target.global_position - global_position, AUTO_FIRE_DAMAGE)
+	SoundManager.play("shoot", AUTO_FIRE_SOUND_DB, 0.08)
 
 
 ## Возвращает Timer автострельбы с именем "AutoFireTimer" (берёт существующий или создаёт).

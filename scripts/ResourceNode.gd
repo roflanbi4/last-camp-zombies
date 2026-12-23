@@ -16,6 +16,11 @@ const SPLAT_HIT_TIME: float = 0.07
 ## Текстура визуала для металлолома: сцена по умолчанию содержит дерево (tree.png).
 const SCRAP_TEXTURE_PATH: String = "res://assets/sprites/scrap_pile.png"
 const SPRITE_NODE_PATH: String = "Visual/Sprite2D"
+## Всплывающий текст добычи: цвета по типу ресурса, подъём над узлом, громкость звука.
+const FLOAT_WOOD_COLOR: Color = Color(0.85, 0.62, 0.36)
+const FLOAT_SCRAP_COLOR: Color = Color(0.78, 0.84, 0.9)
+const FLOAT_OFFSET_Y: float = -20.0
+const MINE_SOUND_DB: float = -8.0
 
 @export_enum("wood", "scrap") var resource_type: String = "wood"
 ## Максимальный запас ресурса в узле.
@@ -60,9 +65,21 @@ func mine(power: int) -> int:
 	var extracted: int = mini(power, _current_amount)
 	_current_amount -= extracted
 	_play_hit_animation()
+	_play_mine_feedback(extracted)
 	if _current_amount <= 0:
 		_deplete()
 	return extracted
+
+
+## Фидбек добычи: всплывающий «+N» над узлом и ретро-звук удара
+## (топор по дереву для wood, звон по металлу для scrap).
+func _play_mine_feedback(extracted: int) -> void:
+	if extracted <= 0:
+		return
+	var is_scrap: bool = resource_type == "scrap"
+	var color: Color = FLOAT_SCRAP_COLOR if is_scrap else FLOAT_WOOD_COLOR
+	FloatingText.spawn(get_parent(), global_position + Vector2(0.0, FLOAT_OFFSET_Y), "+%d" % extracted, color)
+	SoundManager.play("clank" if is_scrap else "chop", MINE_SOUND_DB)
 
 
 func get_resource_type() -> String:

@@ -20,6 +20,10 @@ const REWARD_GEARS: int = 10
 const REWARD_SCRAP: int = 25
 const REWARD_RESOURCES: String = "resources"
 const OPENING_TINT: Color = Color(1.0, 0.95, 0.6)
+## Всплывающий текст награды за ящик и громкость звука шестерёнки.
+const REWARD_TEXT_COLOR: Color = Color(1.0, 0.85, 0.35)
+const REWARD_TEXT_OFFSET_Y: float = -20.0
+const REWARD_SOUND_DB: float = -6.0
 
 var _player_inside: bool = false
 var _opening: bool = false
@@ -116,6 +120,9 @@ func _grant_reward() -> void:
 	if reward == REWARD_RESOURCES:
 		GameManager.add_resource(GameManager.RES_GEARS, REWARD_GEARS)
 		GameManager.add_resource(GameManager.RES_SCRAP, REWARD_SCRAP)
+		# Всплывающий текст и звук подбора шестерёнок из ящика.
+		FloatingText.spawn(get_parent(), global_position + Vector2(0.0, REWARD_TEXT_OFFSET_Y), "+%d ⚙" % REWARD_GEARS, REWARD_TEXT_COLOR)
+		SoundManager.play("gear", REWARD_SOUND_DB)
 	else:
 		GameManager.apply_upgrade_card(reward)
 
