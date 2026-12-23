@@ -34,6 +34,13 @@ const GEARS_TEXT_COLOR: Color = Color(1.0, 0.85, 0.35)
 
 const MOVE_ACTIONS: Array[StringName] = [&"ui_left", &"ui_right", &"ui_up", &"ui_down"]
 
+## Надпись «Возрождение через: X.Xс» по центру экрана во время смерти игрока.
+const RESPAWN_FONT_SIZE: int = 44
+const RESPAWN_TEXT_COLOR: Color = Color(1.0, 0.35, 0.3)
+const RESPAWN_OUTLINE_COLOR: Color = Color(0.0, 0.0, 0.0, 0.95)
+const RESPAWN_OUTLINE_SIZE: int = 8
+const RESPAWN_TEXT_FORMAT: String = "Возрождение через: %.1fс"
+
 ## Нажатие кнопки рекламы. Если к сигналу подключён SDK-обработчик, он сам показывает
 ## рекламу и после успеха вызывает grant_supply_reward(). Без обработчика награда
 ## выдаётся сразу (удобно для разработки в редакторе).
@@ -52,6 +59,9 @@ var _timer_label: Label = null
 var _hp_bar: ProgressBar = null
 var _grenade_button: Button = null
 var _ad_button: Button = null
+var _respawn_label: Label = null
+## Игрок, к сигналам которого мы подключились (для показа отсчёта возрождения).
+var _bound_player: Player = null
 
 var _campfire_bound: bool = false
 
@@ -63,6 +73,7 @@ func _ready() -> void:
 	_build_top_bar()
 	_build_joystick()
 	_build_action_buttons()
+	_build_respawn_label()
 
 	GameManager.resources_changed.connect(_on_resources_changed)
 	GameManager.gears_changed.connect(_on_gears_changed)
@@ -78,6 +89,8 @@ func _ready() -> void:
 
 
 func _process(_delta: float) -> void:
+	_try_bind_player()
+	_refresh_respawn_label()
 	# При паузе отпускаем действия джойстика, иначе персонаж поедет сам.
 	if get_tree().paused:
 		_reset_joystick()
@@ -169,6 +182,31 @@ func _build_action_buttons() -> void:
 	_ad_button = _make_button("Сброс припасов (Реклама)")
 	_ad_button.pressed.connect(_on_ad_pressed)
 	box.add_child(_ad_button)
+
+
+## Крупная надпись по центру экрана с отсчётом до возрождения (скрыта по умолчанию).
+## Растянута на весь экран через якоря, текст выровнен по центру — масштабируется
+## под любое разрешение, мышь не перехватывает.
+func _build_respawn_label() -> void:
+	_respawn_label = Label.new()
+	_respawn_label.name = "RespawnLabel"
+	_respawn_label.anchor_left = 0.0
+	_respawn_label.anchor_top = 0.0
+	_respawn_label.anchor_right = 1.0
+	_respawn_label.anchor_bottom = 1.0
+	_respawn_label.offset_left = 0.0
+	_respawn_label.offset_top = 0.0
+	_respawn_label.offset_right = 0.0
+	_respawn_label.offset_bottom = 0.0
+	_respawn_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_respawn_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_respawn_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_respawn_label.add_theme_font_size_override("font_size", RESPAWN_FONT_SIZE)
+	_respawn_label.add_theme_color_override("font_color", RESPAWN_TEXT_COLOR)
+	_respawn_label.add_theme_color_override("font_outline_color", RESPAWN_OUTLINE_COLOR)
+	_respawn_label.add_theme_constant_override("outline_size", RESPAWN_OUTLINE_SIZE)
+	_respawn_label.visible = false
+	add_child(_respawn_label)
 
 
 func _make_label(color: Color) -> Label:
@@ -267,6 +305,48 @@ func _draw_joystick() -> void:
 
 
 # --- Привязка к игровым узлам ---------------------------------------------
+
+## Подписываемся на смерть/возрождение игрока один раз, как только он появился.
+func _try_bind_player() -> void:
+	if _bound_player != null and is_instance_valid(_bound_player):
+		return
+	var player: Player = get_tree().get_first_node_in_group(PLAYER_GROUP) as Player
+	if player == null:
+		return
+	_bound_player = player
+	if not player.player_died.is_connected(_on_player_died):
+		player.player_died.connect(_on_player_died)
+	if not player.player_respawned.is_connected(_on_player_respawned):
+		player.player_respawned.connect(_on_player_respawned)
+	# Если HUD появился, когда игрок уже мёртв, — сразу показываем отсчёт.
+	if player.is_dead:
+		_on_player_died()
+
+
+func _on_player_died() -> void:
+	if _respawn_label == null:
+		return
+	_respawn_label.visible = true
+	_refresh_respawn_label()
+
+
+func _on_player_respawned() -> void:
+	if _respawn_label == null:
+		return
+	_respawn_label.visible = false
+
+
+## Каждый кадр обновляет текст отсчёта по остатку RespawnTimer.time_left.
+func _refresh_respawn_label() -> void:
+	if _respawn_label == null:
+		return
+	if _bound_player == null or not is_instance_valid(_bound_player) or not _bound_player.is_dead:
+		if _respawn_label.visible:
+			_respawn_label.visible = false
+		return
+	_respawn_label.visible = true
+	_respawn_label.text = RESPAWN_TEXT_FORMAT % _bound_player.get_respawn_time_left()
+
 
 ## Подписываемся на HP костра один раз, как только он появился в сцене.
 func _try_bind_campfire() -> void:

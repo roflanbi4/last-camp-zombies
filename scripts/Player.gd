@@ -72,6 +72,10 @@ var is_dead: bool = false
 
 ## Сигнал об изменении HP игрока (для HUD / внешних систем).
 signal player_hp_changed(current_hp: int, max_hp: int)
+## Игрок умер (_die()): HUD показывает крупный отсчёт до возрождения.
+signal player_died
+## Игрок возродился (_respawn()): HUD скрывает отсчёт возрождения.
+signal player_respawned
 
 var _gather_timer: Timer = null
 var _auto_fire_timer: Timer = null
@@ -169,6 +173,14 @@ func is_alive() -> bool:
 	return not is_dead
 
 
+## Сколько секунд осталось до возрождения (0.0 — игрок жив). Для HUD:
+## читает остаток RespawnTimer.time_left каждый кадр.
+func get_respawn_time_left() -> float:
+	if not is_dead or _respawn_timer == null:
+		return 0.0
+	return maxf(_respawn_timer.time_left, 0.0)
+
+
 ## Смерть: скрываем визуал, отключаем движение/стрельбу/добычу, теряем рюкзак
 ## и запускаем таймер возрождения у Костра.
 func _die() -> void:
@@ -193,6 +205,7 @@ func _die() -> void:
 	player_hp_changed.emit(current_hp, max_hp)
 	if _respawn_timer != null:
 		_respawn_timer.start()
+	player_died.emit()
 
 
 ## Возрождение у Костра с полным HP и короткой мигающей неуязвимостью.
@@ -212,6 +225,7 @@ func _respawn() -> void:
 		_auto_fire_timer.start()
 	_start_invulnerability(INVULNERABILITY_TIME)
 	player_hp_changed.emit(current_hp, max_hp)
+	player_respawned.emit()
 
 
 func _setup_gather_timer() -> Timer:

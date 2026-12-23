@@ -20,12 +20,29 @@ var _repair_timer: Timer = null
 
 
 func _ready() -> void:
+	_disable_physics_collision()
 	_repair_timer = _setup_repair_timer()
 	_connect_phase_signals()
 	# Если сцена уже загружена в фазе дня — начинаем ремонт сразу
 	# (первый сигнал day_started придёт только в следующем цикле).
 	if DayNightManager.get_phase_name() == "DAY":
 		_start_repair()
+
+
+## Мастерская не должна быть физическим препятствием: игрок обязан свободно
+## заходить в зону её апгрейда (BuildZone). Корень Workshop.tscn — StaticBody2D,
+## но скрипт типизирован как Node2D, поэтому проверяем свойства динамически
+## ("collision_layer" in self): обнуляем collision_layer / collision_mask и
+## отключаем CollisionShape2D (через set_deferred, чтобы не менять физику
+## во время колбэка _ready).
+func _disable_physics_collision() -> void:
+	if "collision_layer" in self:
+		set("collision_layer", 0)
+	if "collision_mask" in self:
+		set("collision_mask", 0)
+	for child in get_children():
+		if child is CollisionShape2D:
+			(child as CollisionShape2D).set_deferred("disabled", true)
 
 
 func _connect_phase_signals() -> void:

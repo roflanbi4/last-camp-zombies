@@ -32,6 +32,10 @@ const TURRET_DAMAGE_UPGRADE: float = 0.25
 const BARRICADE_HP_UPGRADE: float = 0.4
 ## Прирост эффективности прочих построек (ловушка/мастерская) за уровень (+25%).
 const SUPPORT_UPGRADE: float = 0.25
+## Во сколько раз расширяется зона (CollisionShape2D) при переходе в режим
+## улучшения: построенное здание (например, Workshop) не должно мешать игроку
+## свободно стоять внутри зоны апгрейда.
+const UPGRADE_ZONE_RADIUS_MULTIPLIER: float = 1.35
 ## Смещение подписи над центром зоны постройки (выше иконки здания), px.
 const LABEL_OFFSET_Y: float = -64.0
 ## Размер шрифта подписи, px (компактно, чтобы подписи соседних зон не пересекались).
@@ -71,6 +75,8 @@ var _building_level: int = 0
 var _built_instance: Node = null
 var _pay_timer: Timer = null
 var _label: Label = null
+## Зона уже расширена для режима улучшения (чтобы не масштабировать повторно).
+var _zone_expanded: bool = false
 
 
 func _ready() -> void:
@@ -257,9 +263,52 @@ func _enter_upgrade_mode() -> void:
 	_is_completed = false
 	_paid_wood = 0
 	_paid_scrap = 0
+	# Здание уже стоит внутри зоны — расширяем её, чтобы игрок мог свободно
+	# заходить и оставаться в зоне апгрейда (×1.35, однократно).
+	_expand_zone_for_upgrade()
 	_refresh_label()
 	if _player_inside and _pay_timer != null:
 		_pay_timer.start()
+
+
+## Расширяет область срабатывания зоны для режима улучшения (×1.35).
+## Форма дублируется, чтобы не менять общий ресурс Shape2D других зон.
+func _expand_zone_for_upgrade() -> void:
+	if _zone_expanded:
+		return
+	var shape_node: CollisionShape2D = _find_collision_shape()
+	if shape_node == null or shape_node.shape == null:
+		# Нет формы — масштабируем сам узел коллизии (если он есть).
+		if shape_node != null:
+			shape_node.scale *= Vector2(UPGRADE_ZONE_RADIUS_MULTIPLIER, UPGRADE_ZONE_RADIUS_MULTIPLIER)
+			_zone_expanded = true
+		return
+	var shape: Shape2D = shape_node.shape.duplicate() as Shape2D
+	if shape is RectangleShape2D:
+		(shape as RectangleShape2D).size *= UPGRADE_ZONE_RADIUS_MULTIPLIER
+	elif shape is CircleShape2D:
+		(shape as CircleShape2D).radius *= UPGRADE_ZONE_RADIUS_MULTIPLIER
+	elif shape is CapsuleShape2D:
+		var capsule: CapsuleShape2D = shape as CapsuleShape2D
+		capsule.radius *= UPGRADE_ZONE_RADIUS_MULTIPLIER
+		capsule.height *= UPGRADE_ZONE_RADIUS_MULTIPLIER
+	else:
+		shape_node.scale *= Vector2(UPGRADE_ZONE_RADIUS_MULTIPLIER, UPGRADE_ZONE_RADIUS_MULTIPLIER)
+		_zone_expanded = true
+		return
+	shape_node.shape = shape
+	_zone_expanded = true
+
+
+## Ищет CollisionShape2D зоны: сначала по имени, затем первый дочерний.
+func _find_collision_shape() -> CollisionShape2D:
+	var named: CollisionShape2D = get_node_or_null("CollisionShape2D") as CollisionShape2D
+	if named != null:
+		return named
+	for child in get_children():
+		if child is CollisionShape2D:
+			return child as CollisionShape2D
+	return null
 
 
 ## Применяет бонус за новый уровень к построенному зданию.

@@ -228,7 +228,9 @@ func _pick_target() -> Node2D:
 	var player: Node2D = _get_player()
 	if player != null and _is_valid_target(player) and _in_attack_position(player):
 		return player
-	if _is_valid_target(_attack_target) and _in_attack_position(_attack_target):
+	# _attack_target мог быть освобождён (баррикада разрушена) — проверяем
+	# валидность через Variant-функцию до любых обращений к узлу.
+	if is_instance_valid(_attack_target) and _is_valid_target(_attack_target) and _in_attack_position(_attack_target):
 		return _attack_target
 	return null
 
@@ -275,8 +277,9 @@ func _begin_attack(target: Node2D) -> void:
 func _end_attack() -> void:
 	if _attack_timer != null and not _attack_timer.is_stopped():
 		_attack_timer.stop()
-	# Сбрасываем цель только если она разрушена/удалена.
-	if not _is_valid_target(_attack_target):
+	# Сбрасываем цель только если она разрушена/удалена (проверка через
+	# is_instance_valid внутри _is_valid_target — безопасно для freed-узлов).
+	if not is_instance_valid(_attack_target) or not _is_valid_target(_attack_target):
 		_attack_target = null
 
 
@@ -284,9 +287,16 @@ func _end_attack() -> void:
 ## Учитываем габариты цели: зомби должен дотянуться до её коллизии (вплотную).
 ## Без этого костёр (радиус 22 + радиус зомби 10) с attack_range = 22
 ## физически недостижим и таймер атаки никогда бы не запускался.
-func _in_attack_position(target: Node2D) -> bool:
-	var reach: float = maxf(attack_range, _body_radius + _target_extent_radius(target))
-	return global_position.distance_to(target.global_position) <= reach + ATTACK_REACH_MARGIN
+## Аргумент — Variant: цель может быть уже освобождённым объектом (freed),
+## поэтому проверка is_instance_valid идёт до любых приведений типов.
+func _in_attack_position(target: Variant) -> bool:
+	if not is_instance_valid(target):
+		return false
+	var node: Node2D = target as Node2D
+	if node == null:
+		return false
+	var reach: float = maxf(attack_range, _body_radius + _target_extent_radius(node))
+	return global_position.distance_to(node.global_position) <= reach + ATTACK_REACH_MARGIN
 
 
 ## «Габаритный» радиус коллизии цели от её центра до края.
@@ -308,8 +318,13 @@ func _target_extent_radius(target: Node2D) -> float:
 	return 0.0
 
 
-func _is_valid_target(target: Node2D) -> bool:
-	if target == null or not is_instance_valid(target):
+## Тип аргумента — Variant, а НЕ Node2D: цель может быть уже освобождённым
+## объектом (например, Barricade уничтожена прямо во время удара). Передача
+## «previously freed» экземпляра в строго типизированный параметр Node2D
+## вызывала бы ошибку, поэтому проверку is_instance_valid делаем самой первой
+## строкой до любых приведений типов.
+func _is_valid_target(target: Variant) -> bool:
+	if not is_instance_valid(target):
 		return false
 	if target.has_method("is_destroyed") and target.is_destroyed():
 		return false
@@ -404,8 +419,10 @@ func _guard_return_to_post() -> void:
 func _on_attack_tick() -> void:
 	if _is_dead:
 		return
-	var target: Node2D = _attack_target
-	if not _is_valid_target(target) or not _in_attack_position(target):
+	# Variant, а не Node2D: цель может быть уже freed (баррикада разрушена
+	# другим зомби/турелью в этот же кадр) — не роняем игру ошибкой.
+	var target: Variant = _attack_target
+	if not is_instance_valid(target) or not _is_valid_target(target) or not _in_attack_position(target):
 		return
 	if target.has_method("take_damage"):
 		target.take_damage(damage)
@@ -471,6 +488,7 @@ func _die() -> void:
 	if _is_dead:
 		return
 	_is_dead = true
+	_attack_target = null
 	if _attack_timer != null:
 		_attack_timer.stop()
 	# Снимаем коллизию и физику: труп не мешает и не считается целью.
