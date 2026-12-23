@@ -67,7 +67,7 @@ base_scrap_cost = 10
 target_scene = ExtResource("17_mg")
 
 [node name="BuildFlamethrower" parent="." unique_id=923499152 instance=ExtResource("11_build")]
-position = Vector2(0, 125)
+position = Vector2(0, 150)
 building_name = "flamethrower"
 base_wood_cost = 20
 base_scrap_cost = 15
@@ -81,14 +81,14 @@ base_scrap_cost = 5
 target_scene = ExtResource("19_trap")
 
 [node name="BuildWorkshop" parent="." unique_id=1647051830 instance=ExtResource("11_build")]
-position = Vector2(110, 95)
+position = Vector2(140, 100)
 building_name = "workshop"
 base_wood_cost = 25
 base_scrap_cost = 10
 target_scene = ExtResource("20_workshop")
 
 [node name="BuildWorkerTent" parent="." unique_id=1491292299 instance=ExtResource("11_build")]
-position = Vector2(-110, 95)
+position = Vector2(-140, 100)
 building_name = "worker"
 base_wood_cost = 20
 target_scene = ExtResource("12_worker")

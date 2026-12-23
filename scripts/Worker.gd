@@ -1,6 +1,11 @@
 class_name Worker
 extends CharacterBody2D
-## Автономный рабочий: собирает ресурсы типа job_type и относит их на склад.
+## Автономный рабочий: добывает дерево и металлолом, относит их на склад.
+##
+## При выборе следующей цели рабочий смотрит, какого ресурса сейчас меньше
+## на складе GameManager (wood vs scrap), и идёт к ближайшему узлу этого типа.
+## Если узлов предпочтительного типа нет — берёт второй тип. Так на складе
+## равномерно копятся оба ресурса.
 ##
 ## Физический слой: 2 (Player) — задаётся в коде.
 ## Ходит напрямую, без NavigationAgent2D (экономия для веб-сборки).
@@ -20,6 +25,8 @@ const SCRAP_COLOR: Color = Color(0.604, 0.639, 0.678)
 
 enum State { IDLE, MOVE_TO_RESOURCE, GATHERING, MOVE_TO_STORAGE }
 
+## Предпочитаемый тип ресурса при равенстве wood и scrap на складе.
+## (Основной выбор типа идёт динамически по количеству ресурсов в GameManager.)
 @export_enum("wood", "scrap") var job_type: String = "wood"
 @export var move_speed: float = 90.0
 @export var gather_interval: float = 0.8
@@ -149,10 +156,12 @@ func _on_gather_tick() -> void:
 	var extracted: int = _target_resource.mine(mine_power)
 	if extracted <= 0:
 		return
+	# Кладём в рюкзак тип именно добытого узла (wood или scrap), а не job_type.
+	var res_type: String = _target_resource.get_resource_type()
 	for _i in extracted:
 		if backpack.size() >= max_capacity:
 			break
-		backpack.append(job_type)
+		backpack.append(res_type)
 	_update_backpack_visuals()
 	_play_hit_animation()
 	if backpack.size() >= max_capacity:
@@ -212,10 +221,33 @@ func _move_towards(point: Vector2) -> void:
 	move_and_slide()
 
 
+## Тип ресурса, которого сейчас меньше на складе (wood vs scrap).
+## При равенстве использует job_type как приоритет по умолчанию.
+func _choose_resource_type() -> String:
+	var wood_count: int = GameManager.get_resource(GameManager.RES_WOOD)
+	var scrap_count: int = GameManager.get_resource(GameManager.RES_SCRAP)
+	if wood_count < scrap_count:
+		return GameManager.RES_WOOD
+	if scrap_count < wood_count:
+		return GameManager.RES_SCRAP
+	return GameManager.RES_SCRAP if job_type == GameManager.RES_SCRAP else GameManager.RES_WOOD
+
+
 func _find_nearest_resource() -> ResourceNode:
+	# Ищем узел того типа, которого на складе меньше; если таких нет — второй тип.
+	var preferred: String = _choose_resource_type()
+	var node: ResourceNode = _find_nearest_of_type(preferred)
+	if node != null:
+		return node
+	var fallback: String = GameManager.RES_SCRAP if preferred == GameManager.RES_WOOD else GameManager.RES_WOOD
+	return _find_nearest_of_type(fallback)
+
+
+## Ближайший добываемый узел ресурса указанного типа.
+func _find_nearest_of_type(res_type: String) -> ResourceNode:
 	var best: ResourceNode = null
 	var best_dist: float = INF
-	for node in get_tree().get_nodes_in_group(job_type + NODE_GROUP_SUFFIX):
+	for node in get_tree().get_nodes_in_group(res_type + NODE_GROUP_SUFFIX):
 		if node is ResourceNode:
 			var res := node as ResourceNode
 			if not res.is_mineable():

@@ -55,12 +55,19 @@ func _try_rescue() -> void:
 	queue_free()
 
 
-## Спавн рабочего на месте выжившего. Добавляем отложенно: мы внутри сигнала физики.
+## Спавн рабочего на месте выжившего. Добавляем в тот же родительский узел,
+## что и остальные рабочие (get_parent(), обычно Main), и только после входа
+## в дерево выставляем мировую позицию. Добавляем отложенно: мы внутри сигнала физики.
 func _spawn_worker() -> void:
 	var parent: Node = get_parent()
 	if parent == null:
 		return
 	var worker: Node = worker_scene.instantiate()
-	if worker is Node2D:
-		(worker as Node2D).position = position
+	if not worker is Node2D:
+		push_warning("RescuableSurvivor: worker_scene должна быть Node2D.")
+		worker.free()
+		return
+	var spawn_pos: Vector2 = global_position
 	parent.add_child.call_deferred(worker)
+	# set_deferred выполнится после add_child.call_deferred (FIFO), когда рабочий уже в дереве.
+	(worker as Node2D).set_deferred("global_position", spawn_pos)

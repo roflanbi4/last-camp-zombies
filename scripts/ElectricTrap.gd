@@ -29,6 +29,18 @@ const LIGHTNING_FADE_TIME: float = 0.25
 const BOLT_FADE_TIME: float = 0.15
 const BOLT_COLOR: Color = Color(0.45, 0.8, 1.0, 0.9)
 const BOLT_WIDTH: float = 2.0
+## Цвет полупрозрачной заливки зоны действия ловушки.
+const ZONE_FILL_COLOR: Color = Color(0.2, 0.7, 1.0, 0.16)
+## Цвет яркого контура кольца радиуса действия.
+const ZONE_RING_COLOR: Color = Color(0.45, 0.85, 1.0, 0.85)
+## Толщина контура кольца зоны действия, px.
+const ZONE_RING_WIDTH: float = 2.0
+## Число сегментов аппроксимации окружности.
+const ZONE_RING_SEGMENTS: int = 32
+
+## Радиус действия ловушки (замедление + цепная молния), px.
+## Совпадает с радиусом CircleShape2D в сцене ElectricTrap.tscn (36).
+@export var attack_range: float = 36.0
 
 ## Множитель урона цепной молнии от уровней улучшения здания (по умолчанию 1.0).
 var damage_multiplier: float = 1.0
@@ -51,6 +63,42 @@ func _ready() -> void:
 		body_exited.connect(_on_body_exited)
 	_chain_timer = _setup_timer("ChainTimer", CHAIN_INTERVAL, _on_chain_tick)
 	_slow_timer = _setup_timer("SlowTimer", SLOW_REFRESH_TIME, _on_slow_tick)
+	_build_range_visuals()
+
+
+## Программно рисует постоянную зону действия ловушки: полупрозрачный голубой
+## круг (Polygon2D) и яркий замкнутый контур (Line2D) по окружности attack_range.
+## Узлы создаются один раз в _ready и живут до удаления ловушки.
+func _build_range_visuals() -> void:
+	# Убираем старые узлы, если они уже были добавлены (например, перезапуск _ready).
+	var old_fill: Node = get_node_or_null("RangeFill")
+	if old_fill != null:
+		old_fill.queue_free()
+	var old_ring: Node = get_node_or_null("RangeRing")
+	if old_ring != null:
+		old_ring.queue_free()
+	var ring_points: PackedVector2Array = PackedVector2Array()
+	for i in ZONE_RING_SEGMENTS:
+		var angle: float = TAU * float(i) / float(ZONE_RING_SEGMENTS)
+		ring_points.append(Vector2.RIGHT.rotated(angle) * attack_range)
+	# Полупрозрачная заливка круга.
+	var fill: Polygon2D = Polygon2D.new()
+	fill.name = "RangeFill"
+	fill.polygon = ring_points
+	fill.color = ZONE_FILL_COLOR
+	fill.z_index = -1
+	add_child(fill)
+	# Яркий контур кольца радиуса действия.
+	var ring: Line2D = Line2D.new()
+	ring.name = "RangeRing"
+	ring.points = ring_points
+	ring.closed = true
+	ring.width = ZONE_RING_WIDTH
+	ring.default_color = ZONE_RING_COLOR
+	ring.joint_mode = Line2D.LINE_JOINT_ROUND
+	ring.antialiased = true
+	ring.z_index = -1
+	add_child(ring)
 
 
 # --- Замедление -------------------------------------------------------------

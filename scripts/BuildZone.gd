@@ -33,7 +33,9 @@ const BARRICADE_HP_UPGRADE: float = 0.4
 ## Прирост эффективности прочих построек (ловушка/мастерская) за уровень (+25%).
 const SUPPORT_UPGRADE: float = 0.25
 ## Смещение подписи над центром зоны постройки (выше иконки здания), px.
-const LABEL_OFFSET_Y: float = -52.0
+const LABEL_OFFSET_Y: float = -46.0
+## Размер шрифта подписи, px (компактно, чтобы подписи соседних зон не пересекались).
+const LABEL_FONT_SIZE: int = 13
 ## Размер тёмной обводки шрифта подписи, px (чтобы текст читался на любом фоне).
 const LABEL_OUTLINE_SIZE: int = 3
 ## Цвет обводки шрифта подписи (тёмная, почти чёрная).
@@ -97,6 +99,7 @@ func _setup_label_layout() -> void:
 		label_width = maxf(_label.get_minimum_size().x, 0.0)
 	_label.position = Vector2(-label_width * 0.5, LABEL_OFFSET_Y)
 	_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_label.add_theme_font_size_override("font_size", LABEL_FONT_SIZE)
 	_label.add_theme_constant_override("outline_size", LABEL_OUTLINE_SIZE)
 	_label.add_theme_color_override("font_outline_color", LABEL_OUTLINE_COLOR)
 
