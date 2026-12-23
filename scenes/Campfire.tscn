@@ -1,7 +1,7 @@
 [gd_scene format=3]
 
 [ext_resource type="Script" uid="uid://n4evi7bgvvuw" path="res://scripts/Campfire.gd" id="1_script"]
-[ext_resource type="Texture2D" uid="uid://5cwqjm6ncbfq" path="res://icon.svg" id="2_icon"]
+[ext_resource type="Texture2D" uid="uid://cugjompw4ea5p" path="res://assets/sprites/campfire.png" id="2_icon"]
 
 [sub_resource type="CircleShape2D" id="CircleShape2D_campfire"]
 radius = 22.0
@@ -13,8 +13,6 @@ script = ExtResource("1_script")
 
 [node name="Sprite2D" type="Sprite2D" parent="Visual"]
 texture = ExtResource("2_icon")
-scale = Vector2(0.35, 0.35)
-modulate = Color(1, 0.5, 0.2, 1)
 
 [node name="CollisionShape2D" type="CollisionShape2D" parent="."]
 shape = SubResource("CircleShape2D_campfire")

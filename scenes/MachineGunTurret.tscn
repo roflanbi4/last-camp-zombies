@@ -1,17 +1,19 @@
 [gd_scene format=3]
 
 [ext_resource type="Script" uid="uid://bqjjf0ijigfw4" path="res://scripts/Turret.gd" id="1_script"]
-[ext_resource type="Texture2D" uid="uid://5cwqjm6ncbfq" path="res://icon.svg" id="2_icon"]
+[ext_resource type="Texture2D" uid="uid://cv6kml46bvxak" path="res://assets/sprites/mg_head.png" id="2_icon"]
 [ext_resource type="PackedScene" path="res://scenes/Bullet.tscn" id="3_bullet"]
+[ext_resource type="Texture2D" uid="uid://8njt35ljtwlx" path="res://assets/sprites/turret_base.png" id="4_base"]
 
 [node name="MachineGunTurret" type="Node2D"]
 script = ExtResource("1_script")
 turret_type = "machinegun"
 bullet_scene = ExtResource("3_bullet")
 
+[node name="Base" type="Sprite2D" parent="."]
+texture = ExtResource("4_base")
+
 [node name="Head" type="Node2D" parent="."]
 
 [node name="Sprite2D" type="Sprite2D" parent="Head"]
 texture = ExtResource("2_icon")
-scale = Vector2(0.22, 0.22)
-modulate = Color(0.5, 0.5, 0.56, 1)

@@ -21,6 +21,17 @@ const SHAKE_STEP_TIME: float = 0.05
 const DESTROY_FADE_COLOR: Color = Color(0.35, 0.30, 0.30, 0.8)
 const DESTROY_FADE_TIME: float = 0.3
 
+## Живая пульсация огня: скорость (рад/с), амплитуда масштаба и яркости.
+const PULSE_SPEED: float = 6.0
+const PULSE_SCALE_AMOUNT: float = 0.05
+const PULSE_BRIGHTNESS: float = 0.12
+## Тёплый оранжевый ореол света вокруг костра (PointLight2D, аддитивный).
+const HALO_COLOR: Color = Color(1.0, 0.55, 0.18, 1.0)
+const HALO_ENERGY: float = 1.35
+const HALO_TEXTURE_SIZE: int = 64
+## Масштаб текстуры света: радиус ореола = HALO_TEXTURE_SIZE * scale / 2.
+const HALO_TEXTURE_SCALE: float = 4.0
+
 ## Максимальный запас прочности костра.
 @export var max_hp: int = 500
 
@@ -35,6 +46,10 @@ signal campfire_destroyed
 var _is_destroyed: bool = false
 var _hit_tween: Tween = null
 var _base_visual_position: Vector2 = Vector2.ZERO
+## Фаза пульсации огня.
+var _pulse_time: float = 0.0
+## Ореол света вокруг костра (создаётся программно в _ready).
+var _halo: PointLight2D = null
 
 ## Необязательный визуальный узел, который трясётся при ударе.
 @onready var _visual: Node2D = get_node_or_null("Visual") as Node2D
@@ -46,12 +61,58 @@ func _ready() -> void:
 	add_to_group(CAMPFIRE_GROUP)
 	if _visual != null:
 		_base_visual_position = _visual.position
+	_build_halo()
 	# Мета-бонус HP из GameManager (campfire_hp_lvl) применяется к забегу.
 	max_hp += int(GameManager.get_modifier("campfire_hp_bonus", 0))
 	current_hp = max_hp
 	# Первый hp_changed шлём отложенно: HUD главной сцены успевает подключиться
 	# к сигналу в своём _ready (он выполняется после _ready этого узла).
 	_announce_hp.call_deferred()
+
+
+## Живая пульсация огня: масштаб/яркость визуала и энергия ореола по sin().
+func _process(delta: float) -> void:
+	if _is_destroyed:
+		return
+	_pulse_time += delta
+	var wave: float = sin(_pulse_time * PULSE_SPEED)
+	if _visual != null:
+		var scale_factor: float = 1.0 + wave * PULSE_SCALE_AMOUNT
+		_visual.scale = Vector2(scale_factor, scale_factor)
+		# Тёплое «дыхание» яркости: чуть желтее на пике, чуть краснее в спаде.
+		var heat: float = wave * 0.5 + 0.5
+		_visual.modulate = Color(1.0, 0.90 + 0.10 * heat, 0.80 + 0.20 * heat)
+	if _halo != null:
+		_halo.energy = HALO_ENERGY + wave * PULSE_BRIGHTNESS
+
+
+## Создаёт тёплый оранжевый ореол света вокруг костра (радиальный градиент).
+## GradientTexture2D + PointLight2D в режиме ADD — без шейдеров, дружелюбно к вебу.
+func _build_halo() -> void:
+	if _halo != null and is_instance_valid(_halo):
+		return
+	if has_node("Halo"):
+		_halo = get_node("Halo") as PointLight2D
+		if _halo != null:
+			return
+	var gradient: Gradient = Gradient.new()
+	gradient.set_color(0, Color(1.0, 1.0, 1.0, 1.0))
+	gradient.set_color(1, Color(1.0, 1.0, 1.0, 0.0))
+	var texture: GradientTexture2D = GradientTexture2D.new()
+	texture.gradient = gradient
+	texture.width = HALO_TEXTURE_SIZE
+	texture.height = HALO_TEXTURE_SIZE
+	texture.fill = GradientTexture2D.FILL_RADIAL
+	texture.fill_from = Vector2(0.5, 0.5)
+	texture.fill_to = Vector2(1.0, 0.5)
+	_halo = PointLight2D.new()
+	_halo.name = "Halo"
+	_halo.texture = texture
+	_halo.color = HALO_COLOR
+	_halo.energy = HALO_ENERGY
+	_halo.texture_scale = HALO_TEXTURE_SCALE
+	_halo.blend_mode = Light2D.BLEND_MODE_ADD
+	add_child(_halo)
 
 
 ## Применяет урон. Значения <= 0 и повторный урон после разрушения игнорируются.

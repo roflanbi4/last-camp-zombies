@@ -17,9 +17,13 @@ const PLAYER_LAYER_BIT: int = 2
 const STORAGE_GROUP: String = "storage"
 const NODE_GROUP_SUFFIX: String = "_node"
 ## Геометрия стопки ресурсов за спиной.
-const ICON_SIZE: float = 6.0
-const ICON_STEP: float = 5.0
+const ICON_SIZE: float = 12.0
+const ICON_STEP: float = 6.0
 const ICON_BASE_Y: float = 0.0
+## Покачивание при ходьбе: скорость фазы (рад/с), амплитуда (рад), плавный возврат.
+const WALK_BOB_SPEED: float = 10.0
+const WALK_BOB_ANGLE: float = 0.12
+const WALK_BOB_RETURN_SPEED: float = 16.0
 const WOOD_COLOR: Color = Color(0.541, 0.353, 0.169)
 const SCRAP_COLOR: Color = Color(0.604, 0.639, 0.678)
 
@@ -36,6 +40,9 @@ enum State { IDLE, MOVE_TO_RESOURCE, GATHERING, MOVE_TO_STORAGE }
 @export var arrive_distance: float = 24.0
 ## Пауза между поисками цели в IDLE, сек (не сканируем группы каждый кадр).
 @export var idle_retry_time: float = 0.5
+## Необязательные иконки рюкзака; если не заданы — рисуется цветной квадрат.
+@export var wood_icon: Texture2D = null
+@export var scrap_icon: Texture2D = null
 
 var backpack: Array[String] = []
 var state: State = State.IDLE
@@ -46,9 +53,12 @@ var _target_storage: Node2D = null
 var _gather_timer: Timer = null
 var _idle_timer: Timer = null
 var _hit_tween: Tween = null
+## Фаза покачивания при ходьбе.
+var _walk_time: float = 0.0
 
 @onready var _visuals: Node2D = get_node_or_null("Visuals") as Node2D
 @onready var _backpack_anchor: Node2D = get_node_or_null("Visuals/BackpackAnchor") as Node2D
+@onready var _sprite: Sprite2D = get_node_or_null("Visuals/Sprite2D") as Sprite2D
 
 
 func _ready() -> void:
@@ -72,6 +82,7 @@ func _physics_process(_delta: float) -> void:
 			_process_gathering()
 		State.MOVE_TO_STORAGE:
 			_process_move_to_storage()
+	_update_walk_animation()
 
 
 ## Склад забирает ресурсы через этот метод (см. StorageZone.gd).
@@ -221,6 +232,23 @@ func _move_towards(point: Vector2) -> void:
 	move_and_slide()
 
 
+## Покачивание при ходьбе (sin * 0.12), плавный возврат на месте и разворот по X.
+func _update_walk_animation() -> void:
+	var delta: float = get_physics_process_delta_time()
+	var is_moving: bool = velocity.length_squared() > 1.0
+	if _visuals != null:
+		if is_moving:
+			_walk_time += delta * WALK_BOB_SPEED
+			_visuals.rotation = sin(_walk_time) * WALK_BOB_ANGLE
+		else:
+			_walk_time = 0.0
+			_visuals.rotation = lerpf(_visuals.rotation, 0.0, clampf(WALK_BOB_RETURN_SPEED * delta, 0.0, 1.0))
+			if absf(_visuals.rotation) < 0.001:
+				_visuals.rotation = 0.0
+	if _sprite != null and absf(velocity.x) > 0.01:
+		_sprite.flip_h = velocity.x < 0.0
+
+
 ## Тип ресурса, которого сейчас меньше на складе (wood vs scrap).
 ## При равенстве использует job_type как приоритет по умолчанию.
 func _choose_resource_type() -> String:
@@ -296,7 +324,17 @@ func _update_backpack_visuals() -> void:
 		_backpack_anchor.add_child(icon)
 
 
+## Спрайт-иконка, если назначена текстура (масштабируется под ICON_SIZE);
+## иначе цветной квадрат-плейсхолдер.
 func _make_icon(res_type: String) -> Node2D:
+	var texture: Texture2D = wood_icon if res_type == GameManager.RES_WOOD else scrap_icon
+	if texture != null:
+		var sprite: Sprite2D = Sprite2D.new()
+		sprite.texture = texture
+		var tex_size: Vector2 = texture.get_size()
+		if tex_size.x > 0.0:
+			sprite.scale = Vector2.ONE * (ICON_SIZE / tex_size.x)
+		return sprite
 	var poly: Polygon2D = Polygon2D.new()
 	var half: float = ICON_SIZE * 0.5
 	poly.polygon = PackedVector2Array([

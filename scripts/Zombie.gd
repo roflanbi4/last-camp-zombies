@@ -67,9 +67,17 @@ const GEAR_CHANCE: float = 0.2
 const GEAR_AMOUNT_NORMAL: int = 1
 const GEAR_AMOUNT_BRUTE: int = 15
 
-## Параметры визуального отклика на урон.
-const HIT_FLASH_COLOR: Color = Color(1.0, 0.4, 0.4)
-const HIT_FLASH_TIME: float = 0.1
+## Параметры визуального отклика на урон: короткая белая вспышка с возвратом
+## к прежнему modulate (оттенок типа живёт на спрайте и не затрагивается).
+const HIT_FLASH_COLOR: Color = Color(2.2, 2.2, 2.2)
+const HIT_FLASH_TIME: float = 0.08
+## Процедурная анимация ходьбы: амплитуда покачивания спрайта (рад) и скорость фазы.
+const WALK_SWAY_AMPLITUDE: float = 0.14
+const WALK_SWAY_SPEED: float = 9.0
+## Выпад при ударе: смещение спрайта вперёд (px) и тайминги Tween, сек.
+const ATTACK_LUNGE_DISTANCE: float = 6.0
+const ATTACK_LUNGE_TIME: float = 0.09
+const ATTACK_LUNGE_BACK_TIME: float = 0.16
 
 ## Компактная полоска HP над зомби (создаётся программно в _ready).
 const HP_BAR_WIDTH: float = 24.0
@@ -100,6 +108,11 @@ var _campfire: Node2D = null
 var _player: Node2D = null
 var _attack_timer: Timer = null
 var _hit_tween: Tween = null
+## Tween выпада при ударе и цвет modulate до вспышки урона (для возврата).
+var _lunge_tween: Tween = null
+var _flash_restore_color: Color = Color.WHITE
+## Накопленное время шага для фазы покачивания спрайта.
+var _walk_time: float = 0.0
 var _is_dead: bool = false
 var _wave: int = 1
 var _configured: bool = false
@@ -112,6 +125,8 @@ var _guard_aggro: bool = false
 var _sprite: Sprite2D = null
 var _collision_shape: CollisionShape2D = null
 var _base_sprite_scale: Vector2 = Vector2.ONE
+## Базовая позиция спрайта (выпад при ударе возвращается к ней).
+var _sprite_base_position: Vector2 = Vector2.ZERO
 var _base_shape_radius: float = ZOMBIE_RADIUS
 ## Итоговый масштаб типа и радиус тела (для расчёта досягаемости атаки).
 var _type_scale: float = 1.0
@@ -136,11 +151,12 @@ func _ready() -> void:
 	_announce_hp.call_deferred()
 
 
-func _physics_process(_delta: float) -> void:
+func _physics_process(delta: float) -> void:
 	if _is_dead:
 		return
 	if is_guard:
 		_process_guard()
+		_update_walk_sway(delta)
 		return
 	var target: Node2D = _pick_target()
 	if target != null:
@@ -151,6 +167,7 @@ func _physics_process(_delta: float) -> void:
 		_move_towards_goal()
 	move_and_slide()
 	_scan_for_barricade()
+	_update_walk_sway(delta)
 
 
 ## Настраивает тип и волну ДО добавления в дерево (вызывает WaveSpawner).
@@ -426,6 +443,8 @@ func _on_attack_tick() -> void:
 		return
 	if target.has_method("take_damage"):
 		target.take_damage(damage)
+	# Визуальный выпад в сторону цели (Tween по позиции спрайта, без шейдеров).
+	_play_attack_lunge(target)
 
 
 # --- Настройка характеристик ------------------------------------------------
@@ -454,6 +473,7 @@ func _capture_base_visuals() -> void:
 	_sprite = get_node_or_null("Sprite2D") as Sprite2D
 	if _sprite != null:
 		_base_sprite_scale = _sprite.scale
+		_sprite_base_position = _sprite.position
 	_collision_shape = get_node_or_null("CollisionShape2D") as CollisionShape2D
 	if _collision_shape != null and _collision_shape.shape is CircleShape2D:
 		_base_shape_radius = (_collision_shape.shape as CircleShape2D).radius
@@ -563,9 +583,44 @@ func _play_hit_feedback() -> void:
 		return
 	if _hit_tween != null and _hit_tween.is_valid():
 		_hit_tween.kill()
+		# Предыдущая вспышка ещё шла — возвращаем сохранённый цвет до старта новой.
+		modulate = _flash_restore_color
+	_flash_restore_color = modulate
 	modulate = HIT_FLASH_COLOR
 	_hit_tween = create_tween()
-	_hit_tween.tween_property(self, "modulate", Color.WHITE, HIT_FLASH_TIME)
+	_hit_tween.tween_property(self, "modulate", _flash_restore_color, HIT_FLASH_TIME)
+
+
+## Покачивание спрайта при ходьбе: rotation = sin(фаза) * WALK_SWAY_AMPLITUDE.
+## В покое и во время удара спрайт выравнивается (rotation = 0).
+func _update_walk_sway(delta: float) -> void:
+	if _sprite == null:
+		return
+	if velocity.length_squared() > 1.0:
+		_walk_time += delta
+		_sprite.rotation = sin(_walk_time * WALK_SWAY_SPEED) * WALK_SWAY_AMPLITUDE
+	else:
+		_walk_time = 0.0
+		_sprite.rotation = 0.0
+
+
+## Выпад спрайта в сторону цели при ударе: смещение вперёд и возврат назад.
+## Аргумент — Variant: цель может быть уже освобождённым объектом (freed).
+func _play_attack_lunge(target: Variant) -> void:
+	if _sprite == null or not is_inside_tree():
+		return
+	if _lunge_tween != null and _lunge_tween.is_valid():
+		_lunge_tween.kill()
+		_sprite.position = _sprite_base_position
+	var dir: Vector2 = Vector2.RIGHT
+	if is_instance_valid(target) and target is Node2D:
+		var to_target: Vector2 = (target as Node2D).global_position - global_position
+		if to_target.length_squared() > 0.0001:
+			dir = to_target.normalized()
+	var lunge_pos: Vector2 = _sprite_base_position + dir * ATTACK_LUNGE_DISTANCE
+	_lunge_tween = create_tween()
+	_lunge_tween.tween_property(_sprite, "position", lunge_pos, ATTACK_LUNGE_TIME)
+	_lunge_tween.tween_property(_sprite, "position", _sprite_base_position, ATTACK_LUNGE_BACK_TIME)
 
 
 func _announce_hp() -> void:

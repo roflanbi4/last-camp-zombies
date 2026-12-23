@@ -29,11 +29,27 @@ const FLAME_CONE_COLOR: Color = Color(1.0, 0.52, 0.1, 0.45)
 const FLAME_CONE_FADE_TIME: float = 0.15
 ## Количество сегментов дуги конуса (чем больше — тем плавнее край).
 const FLAME_CONE_SEGMENTS: int = 8
+## Базовый угол «покоя» башни (ствол смотрит вверх, как в спрайте).
+const BASE_AIM_ANGLE: float = -PI * 0.5
+## Сканирование без цели: полуразмах сектора (радианы) и скорость качелей.
+const SCAN_HALF_ANGLE: float = deg_to_rad(35.0)
+const SCAN_SPEED: float = 1.6
+## Плавность доворота на цель (lerp_angle, доля за кадр при 60 FPS).
+const AIM_LERP_SPEED: float = 12.0
+## Откат ствола при выстреле: дистанция назад, время отката и возврата, сек.
+const RECOIL_DISTANCE: float = 4.0
+const RECOIL_BACK_TIME: float = 0.05
+const RECOIL_RETURN_TIME: float = 0.12
 
 var _fire_timer: Timer = null
 var _target: Node2D = null
 ## Текущее направление прицеливания (обновляется при виде врага).
-var _facing: Vector2 = Vector2.UP
+var _facing: Vector2 = Vector2.RIGHT.rotated(BASE_AIM_ANGLE)
+## Фаза сканирования влево-вправо, когда врагов рядом нет.
+var _scan_time: float = 0.0
+## Исходная позиция узла "Head" (для отката ствола).
+var _head_base_position: Vector2 = Vector2.ZERO
+var _recoil_tween: Tween = null
 
 @onready var _head: Node2D = get_node_or_null("Head") as Node2D
 @onready var _muzzle: Node2D = get_node_or_null("Muzzle") as Node2D
@@ -41,20 +57,49 @@ var _facing: Vector2 = Vector2.UP
 
 func _ready() -> void:
 	_fire_timer = _setup_fire_timer()
+	if _head != null:
+		_head_base_position = _head.position
+		_head.rotation = BASE_AIM_ANGLE
 
 
-func _physics_process(_delta: float) -> void:
+func _physics_process(delta: float) -> void:
 	_target = _find_nearest_enemy()
 	if _target == null:
+		# Нет врагов — башня плавно сканирует сектор влево-вправо.
+		_scan_time += delta
+		var scan_angle: float = BASE_AIM_ANGLE + sin(_scan_time * SCAN_SPEED) * SCAN_HALF_ANGLE
+		_facing = Vector2.RIGHT.rotated(scan_angle)
+		_aim_head_smooth(scan_angle, delta)
 		return
+	# Цель есть — плавно доворачиваем ствол на неё.
 	_facing = (_target.global_position - global_position).normalized()
-	_aim_head(_facing)
+	_aim_head_smooth(_facing.angle(), delta)
+
+
+## Плавный доворот "Head" к целевому углу через lerp_angle (без рывков).
+func _aim_head_smooth(target_angle: float, delta: float) -> void:
+	if _head != null:
+		_head.rotation = lerp_angle(_head.rotation, target_angle, clampf(AIM_LERP_SPEED * delta, 0.0, 1.0))
 
 
 ## Поворачивает узел "Head" в сторону цели (если он есть).
 func _aim_head(dir: Vector2) -> void:
 	if _head != null:
 		_head.rotation = dir.angle()
+
+
+## Короткий откат ствола назад при выстреле (Tween по позиции "Head").
+func _play_recoil() -> void:
+	if _head == null or not is_inside_tree():
+		return
+	if _recoil_tween != null and _recoil_tween.is_valid():
+		_recoil_tween.kill()
+	var dir: Vector2 = _facing.normalized() if _facing.length_squared() > 0.0001 else Vector2.UP
+	var recoil_pos: Vector2 = _head_base_position - dir * RECOIL_DISTANCE
+	_head.position = _head_base_position
+	_recoil_tween = create_tween()
+	_recoil_tween.tween_property(_head, "position", recoil_pos, RECOIL_BACK_TIME)
+	_recoil_tween.tween_property(_head, "position", _head_base_position, RECOIL_RETURN_TIME)
 
 
 func _on_fire_tick() -> void:
@@ -87,6 +132,7 @@ func _fire_machinegun() -> void:
 	if instance is Bullet:
 		(instance as Bullet).launch(_facing, _get_effective_damage())
 	_play_muzzle_flash()
+	_play_recoil()
 
 
 ## Огнемёт: наносит урон всем врагам в конусе перед стволом в радиусе атаки.
@@ -112,6 +158,7 @@ func _fire_flamethrower() -> void:
 		if enemy.has_method("take_damage"):
 			enemy.take_damage(_get_effective_damage())
 	_play_muzzle_flash()
+	_play_recoil()
 
 
 ## Спавнит временный полупрозрачный оранжевый конус перед дулом и гасит его

@@ -20,8 +20,24 @@
 [ext_resource type="PackedScene" path="res://scenes/FlamethrowerTurret.tscn" id="18_flame"]
 [ext_resource type="PackedScene" path="res://scenes/ElectricTrap.tscn" id="19_trap"]
 [ext_resource type="PackedScene" path="res://scenes/Workshop.tscn" id="20_workshop"]
+[ext_resource type="Texture2D" path="res://assets/sprites/ground_tile.png" id="21_ground"]
+[ext_resource type="Script" path="res://scripts/NightTint.gd" id="22_night"]
 
 [node name="Main" type="Node2D" unique_id=812354105]
+
+[node name="Ground" type="TextureRect" parent="."]
+z_index = -100
+offset_left = -2048.0
+offset_top = -2048.0
+offset_right = 2048.0
+offset_bottom = 2048.0
+mouse_filter = 2
+texture_repeat = 2
+texture = ExtResource("21_ground")
+stretch_mode = 1
+
+[node name="NightTint" type="CanvasModulate" parent="."]
+script = ExtResource("22_night")
 
 [node name="Campfire" parent="." unique_id=26648103 instance=ExtResource("7_campfire")]
 

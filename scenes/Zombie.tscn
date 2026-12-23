@@ -1,7 +1,7 @@
 [gd_scene format=3]
 
 [ext_resource type="Script" uid="uid://wgwr4afkcm0k" path="res://scripts/Zombie.gd" id="1_script"]
-[ext_resource type="Texture2D" uid="uid://5cwqjm6ncbfq" path="res://icon.svg" id="2_icon"]
+[ext_resource type="Texture2D" uid="uid://cme11mh3o777p" path="res://assets/sprites/zombie_walker.png" id="2_icon"]
 
 [sub_resource type="CircleShape2D" id="CircleShape2D_zombie"]
 radius = 10.0
@@ -11,8 +11,6 @@ script = ExtResource("1_script")
 
 [node name="Sprite2D" type="Sprite2D" parent="."]
 texture = ExtResource("2_icon")
-scale = Vector2(0.14, 0.14)
-modulate = Color(0.45, 0.7, 0.4, 1)
 
 [node name="CollisionShape2D" type="CollisionShape2D" parent="."]
 shape = SubResource("CircleShape2D_zombie")

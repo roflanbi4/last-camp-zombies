@@ -13,6 +13,9 @@ const GROUP_SUFFIX: String = "_node"
 const SPLAT_SCALE_X: float = 0.82
 const SPLAT_SCALE_Y: float = 1.14
 const SPLAT_HIT_TIME: float = 0.07
+## Текстура визуала для металлолома: сцена по умолчанию содержит дерево (tree.png).
+const SCRAP_TEXTURE_PATH: String = "res://assets/sprites/scrap_pile.png"
+const SPRITE_NODE_PATH: String = "Visual/Sprite2D"
 
 @export_enum("wood", "scrap") var resource_type: String = "wood"
 ## Максимальный запас ресурса в узле.
@@ -28,6 +31,7 @@ var _default_collision_layer: int = RESOURCES_LAYER_BIT
 
 
 @onready var _visual: Node2D = get_node_or_null("Visual") as Node2D
+@onready var _sprite: Sprite2D = get_node_or_null(SPRITE_NODE_PATH) as Sprite2D
 
 
 func _ready() -> void:
@@ -36,7 +40,17 @@ func _ready() -> void:
 	_current_amount = max_amount
 	add_to_group(resource_type + GROUP_SUFFIX)
 	_respawn_timer = _setup_timer("RespawnTimer", _on_respawn_timeout)
+	_apply_resource_texture()
 	_set_active(true)
+
+
+## Визуал зависит от типа ресурса: wood -> tree.png (из сцены), scrap -> scrap_pile.png.
+func _apply_resource_texture() -> void:
+	if _sprite == null or resource_type != "scrap":
+		return
+	var texture: Texture2D = load(SCRAP_TEXTURE_PATH) as Texture2D
+	if texture != null:
+		_sprite.texture = texture
 
 
 ## Публичный API добычи. Возвращает фактически добытое количество (0..power).

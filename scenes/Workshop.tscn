@@ -1,7 +1,7 @@
 [gd_scene format=3]
 
 [ext_resource type="Script" uid="uid://baq51ytmch47s" path="res://scripts/Workshop.gd" id="1_script"]
-[ext_resource type="Texture2D" uid="uid://5cwqjm6ncbfq" path="res://icon.svg" id="2_icon"]
+[ext_resource type="Texture2D" uid="uid://dw0tno2jy8ug8" path="res://assets/sprites/workshop.png" id="2_icon"]
 
 [sub_resource type="RectangleShape2D" id="RectangleShape2D_workshop"]
 size = Vector2(44, 44)
@@ -11,8 +11,6 @@ script = ExtResource("1_script")
 
 [node name="Sprite2D" type="Sprite2D" parent="."]
 texture = ExtResource("2_icon")
-scale = Vector2(0.35, 0.35)
-modulate = Color(0.7, 0.5, 0.3, 1)
 
 [node name="CollisionShape2D" type="CollisionShape2D" parent="."]
 shape = SubResource("RectangleShape2D_workshop")

@@ -10,9 +10,13 @@ extends CharacterBody2D
 const PLAYER_LAYER_BIT: int = 2
 const RESOURCES_LAYER_BIT: int = 4
 ## Геометрия стопки ресурсов за спиной.
-const ICON_SIZE: float = 6.0
-const ICON_STEP: float = 5.0
+const ICON_SIZE: float = 12.0
+const ICON_STEP: float = 6.0
 const ICON_BASE_Y: float = 0.0
+## Покачивание при ходьбе: скорость фазы (рад/с), амплитуда (рад), плавный возврат.
+const WALK_BOB_SPEED: float = 12.0
+const WALK_BOB_ANGLE: float = 0.12
+const WALK_BOB_RETURN_SPEED: float = 16.0
 ## Плейсхолдер-цвета (если текстуры не назначены).
 const WOOD_COLOR: Color = Color(0.541, 0.353, 0.169)
 const SCRAP_COLOR: Color = Color(0.604, 0.639, 0.678)
@@ -89,6 +93,8 @@ var _invulnerable_left: float = 0.0
 var _invuln_tween: Tween = null
 var _hp_bar: Node2D = null
 var _hp_bar_fill: ColorRect = null
+## Фаза покачивания при ходьбе.
+var _walk_time: float = 0.0
 
 @onready var _gather_area: Area2D = get_node_or_null("GatherArea") as Area2D
 @onready var _backpack_anchor: Node2D = get_node_or_null("Visuals/BackpackAnchor") as Node2D
@@ -126,6 +132,23 @@ func _physics_process(delta: float) -> void:
 		_last_move_dir = input_dir.normalized()
 	velocity = input_dir * get_move_speed()
 	move_and_slide()
+	_update_walk_animation(delta, input_dir)
+
+
+## Покачивание при ходьбе (sin * 0.12), плавный возврат на месте и разворот по X.
+func _update_walk_animation(delta: float, input_dir: Vector2) -> void:
+	if _sprite == null:
+		return
+	if input_dir.length_squared() > 0.0001:
+		_walk_time += delta * WALK_BOB_SPEED
+		_sprite.rotation = sin(_walk_time) * WALK_BOB_ANGLE
+		if absf(input_dir.x) > 0.01:
+			_sprite.flip_h = input_dir.x < 0.0
+	else:
+		_walk_time = 0.0
+		_sprite.rotation = lerpf(_sprite.rotation, 0.0, clampf(WALK_BOB_RETURN_SPEED * delta, 0.0, 1.0))
+		if absf(_sprite.rotation) < 0.001:
+			_sprite.rotation = 0.0
 
 
 ## Итоговая скорость с учётом апгрейдов (GameManager: player_speed_mult).
@@ -338,6 +361,7 @@ func _build_hp_bar() -> void:
 
 
 ## Пересчитывает ширину и цвет заливки по текущему HP (зелёный -> красный).
+## Полоска скрыта, пока игрок жив и полностью здоров (100% HP).
 func _refresh_hp_bar() -> void:
 	if _hp_bar_fill == null:
 		return
@@ -346,6 +370,8 @@ func _refresh_hp_bar() -> void:
 		ratio = clampf(float(current_hp) / float(max_hp), 0.0, 1.0)
 	_hp_bar_fill.size = Vector2(HP_BAR_WIDTH * ratio, HP_BAR_HEIGHT)
 	_hp_bar_fill.color = HP_BAR_EMPTY_COLOR.lerp(HP_BAR_FULL_COLOR, ratio)
+	if _hp_bar != null and not is_dead:
+		_hp_bar.visible = current_hp < max_hp
 
 
 func _announce_hp() -> void:
@@ -493,11 +519,15 @@ func _update_backpack_visuals() -> void:
 
 
 ## Спрайт-иконка, если назначена текстура; иначе цветной квадрат-плейсхолдер.
+## Иконка масштабируется под ICON_SIZE, чтобы 16x16 текстуры не перекрывали стопку.
 func _make_icon(res_type: String) -> Node2D:
 	var texture: Texture2D = wood_icon if res_type == GameManager.RES_WOOD else scrap_icon
 	if texture != null:
 		var sprite: Sprite2D = Sprite2D.new()
 		sprite.texture = texture
+		var tex_size: Vector2 = texture.get_size()
+		if tex_size.x > 0.0:
+			sprite.scale = Vector2.ONE * (ICON_SIZE / tex_size.x)
 		return sprite
 	var poly: Polygon2D = Polygon2D.new()
 	var half: float = ICON_SIZE * 0.5

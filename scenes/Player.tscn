@@ -1,8 +1,10 @@
 [gd_scene format=3]
 
 [ext_resource type="Script" uid="uid://ckruo0hnflxvm" path="res://scripts/Player.gd" id="1_script"]
-[ext_resource type="Texture2D" uid="uid://5cwqjm6ncbfq" path="res://icon.svg" id="2_icon"]
+[ext_resource type="Texture2D" uid="uid://c1rgbyy3ro86t" path="res://assets/sprites/player.png" id="2_icon"]
 [ext_resource type="PackedScene" path="res://scenes/Bullet.tscn" id="3_bullet"]
+[ext_resource type="Texture2D" uid="uid://cjtxiq41vqncn" path="res://assets/sprites/wood_icon.png" id="4_wood_icon"]
+[ext_resource type="Texture2D" uid="uid://biyar6hl8lim6" path="res://assets/sprites/scrap_icon.png" id="5_scrap_icon"]
 
 [sub_resource type="CircleShape2D" id="CircleShape2D_player"]
 radius = 10.0
@@ -13,11 +15,11 @@ radius = 40.0
 [node name="Player" type="CharacterBody2D"]
 script = ExtResource("1_script")
 bullet_scene = ExtResource("3_bullet")
+wood_icon = ExtResource("4_wood_icon")
+scrap_icon = ExtResource("5_scrap_icon")
 
 [node name="Sprite2D" type="Sprite2D" parent="."]
 texture = ExtResource("2_icon")
-scale = Vector2(0.16, 0.16)
-modulate = Color(0.5, 0.75, 1, 1)
 
 [node name="Visuals" type="Node2D" parent="."]
 

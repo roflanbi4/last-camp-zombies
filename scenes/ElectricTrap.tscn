@@ -1,7 +1,7 @@
 [gd_scene format=3]
 
 [ext_resource type="Script" uid="uid://cik6qj8q0c0gf" path="res://scripts/ElectricTrap.gd" id="1_script"]
-[ext_resource type="Texture2D" uid="uid://5cwqjm6ncbfq" path="res://icon.svg" id="2_icon"]
+[ext_resource type="Texture2D" uid="uid://dxf2axty30bvn" path="res://assets/sprites/electric_trap.png" id="2_icon"]
 
 [sub_resource type="CircleShape2D" id="CircleShape2D_trap"]
 radius = 36.0
@@ -11,8 +11,7 @@ script = ExtResource("1_script")
 
 [node name="Sprite2D" type="Sprite2D" parent="."]
 texture = ExtResource("2_icon")
-scale = Vector2(0.45, 0.45)
-modulate = Color(0.4, 0.8, 1, 0.6)
+scale = Vector2(2, 2)
 
 [node name="Lightning" type="Line2D" parent="."]
 width = 2.0
