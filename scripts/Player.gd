@@ -30,12 +30,32 @@ const GRENADE_RADIUS: float = 100.0
 const GRENADE_COOLDOWN: float = 8.0
 const GRENADE_FLASH_TIME: float = 0.3
 const GRENADE_RING_SEGMENTS: int = 24
+## Здоровье и возрождение игрока.
+## Точка возрождения у Костра (центр лагеря в Main.tscn — (0, 0)).
+const RESPAWN_POSITION: Vector2 = Vector2(80.0, 0.0)
+## Задержка возрождения после смерти, сек.
+const RESPAWN_DELAY: float = 3.5
+## Длительность мигающей неуязвимости сразу после возрождения, сек.
+const INVULNERABILITY_TIME: float = 1.5
+## Полупериод мигания (альфа) при неуязвимости, сек.
+const INVULNERABILITY_BLINK_STEP: float = 0.1
+## Минимальная прозрачность визуала во время мигания.
+const INVULNERABILITY_BLINK_ALPHA: float = 0.35
+## Компактная полоска HP над головой (как у зомби, создаётся программно в _ready).
+const HP_BAR_WIDTH: float = 26.0
+const HP_BAR_HEIGHT: float = 4.0
+const HP_BAR_OFFSET_Y: float = -22.0
+const HP_BAR_BG_COLOR: Color = Color(0.0, 0.0, 0.0, 0.7)
+const HP_BAR_FULL_COLOR: Color = Color(0.25, 0.9, 0.3, 1.0)
+const HP_BAR_EMPTY_COLOR: Color = Color(0.9, 0.15, 0.15, 1.0)
 
 @export var move_speed: float = 160.0
 ## Интервал авто-добычи, сек (синхронизирован с GatherTimer).
 @export var gather_interval: float = 0.6
 @export var mine_power: int = 1
 @export var max_capacity: int = 10
+## Здоровье игрока (максимум / текущее).
+@export var max_hp: int = 100
 ## Снаряд для автострельбы (Bullet.tscn).
 @export var bullet_scene: PackedScene = null
 
@@ -45,16 +65,31 @@ const GRENADE_RING_SEGMENTS: int = 24
 
 ## Стек собранных ресурсов (строковые типы: "wood" / "scrap").
 var backpack: Array[String] = []
+## Текущее здоровье игрока.
+var current_hp: int = 100
+## Игрок мёртв (до возрождения у Костра).
+var is_dead: bool = false
+
+## Сигнал об изменении HP игрока (для HUD / внешних систем).
+signal player_hp_changed(current_hp: int, max_hp: int)
 
 var _gather_timer: Timer = null
 var _auto_fire_timer: Timer = null
+var _respawn_timer: Timer = null
 ## Последнее ненулевое направление движения (бросок гранаты без цели).
 var _last_move_dir: Vector2 = Vector2.RIGHT
 ## Оставшееся время перезарядки гранаты, сек (0.0 — готова).
 var _grenade_cooldown_left: float = 0.0
+## Оставшееся время неуязвимости после возрождения, сек (0.0 — уязвим).
+var _invulnerable_left: float = 0.0
+var _invuln_tween: Tween = null
+var _hp_bar: Node2D = null
+var _hp_bar_fill: ColorRect = null
 
 @onready var _gather_area: Area2D = get_node_or_null("GatherArea") as Area2D
 @onready var _backpack_anchor: Node2D = get_node_or_null("Visuals/BackpackAnchor") as Node2D
+@onready var _sprite: Sprite2D = get_node_or_null("Sprite2D") as Sprite2D
+@onready var _visuals: Node2D = get_node_or_null("Visuals") as Node2D
 
 
 func _ready() -> void:
@@ -63,11 +98,23 @@ func _ready() -> void:
 		# Обнаруживаем только узлы ресурсов (слой 3).
 		_gather_area.collision_mask = RESOURCES_LAYER_BIT
 	add_to_group(PLAYER_GROUP)
+	current_hp = max_hp
+	is_dead = false
 	_gather_timer = _setup_gather_timer()
 	_auto_fire_timer = _setup_auto_fire_timer()
+	_respawn_timer = _setup_respawn_timer()
+	_build_hp_bar()
+	# Первый player_hp_changed шлём отложенно, чтобы HUD успел подключиться.
+	_announce_hp.call_deferred()
 
 
 func _physics_process(delta: float) -> void:
+	if is_dead:
+		return
+	if _invulnerable_left > 0.0:
+		_invulnerable_left = maxf(_invulnerable_left - delta, 0.0)
+		if _invulnerable_left <= 0.0:
+			_end_invulnerability()
 	if _grenade_cooldown_left > 0.0:
 		_grenade_cooldown_left = maxf(_grenade_cooldown_left - delta, 0.0)
 	var input_dir: Vector2 = Input.get_vector("ui_left", "ui_right", "ui_up", "ui_down")
@@ -103,6 +150,70 @@ func is_full() -> bool:
 	return backpack.size() >= max_capacity
 
 
+# --- Здоровье / смерть / возрождение ----------------------------------------
+
+## Применяет урон игроку. Игнорируется, если игрок мёртв, неуязвим или урон <= 0.
+func take_damage(amount: int) -> void:
+	if is_dead or amount <= 0 or _invulnerable_left > 0.0:
+		return
+	current_hp = maxi(current_hp - amount, 0)
+	_refresh_hp_bar()
+	if current_hp <= 0:
+		_die()
+		return
+	player_hp_changed.emit(current_hp, max_hp)
+
+
+## Жив ли игрок (удобно для зомби-охранников и внешних систем).
+func is_alive() -> bool:
+	return not is_dead
+
+
+## Смерть: скрываем визуал, отключаем движение/стрельбу/добычу, теряем рюкзак
+## и запускаем таймер возрождения у Костра.
+func _die() -> void:
+	if is_dead:
+		return
+	is_dead = true
+	current_hp = 0
+	velocity = Vector2.ZERO
+	# Сбрасываем неразгруженный рюкзак.
+	backpack.clear()
+	_update_backpack_visuals()
+	_set_player_visible(false)
+	collision_layer = 0
+	if _gather_area != null:
+		_gather_area.set_deferred("monitoring", false)
+	if _gather_timer != null:
+		_gather_timer.stop()
+	if _auto_fire_timer != null:
+		_auto_fire_timer.stop()
+	_end_invulnerability()
+	_refresh_hp_bar()
+	player_hp_changed.emit(current_hp, max_hp)
+	if _respawn_timer != null:
+		_respawn_timer.start()
+
+
+## Возрождение у Костра с полным HP и короткой мигающей неуязвимостью.
+func _respawn() -> void:
+	is_dead = false
+	global_position = RESPAWN_POSITION
+	velocity = Vector2.ZERO
+	current_hp = max_hp
+	collision_layer = PLAYER_LAYER_BIT
+	if _gather_area != null:
+		_gather_area.set_deferred("monitoring", true)
+	_set_player_visible(true)
+	_refresh_hp_bar()
+	if _gather_timer != null:
+		_gather_timer.start()
+	if _auto_fire_timer != null:
+		_auto_fire_timer.start()
+	_start_invulnerability(INVULNERABILITY_TIME)
+	player_hp_changed.emit(current_hp, max_hp)
+
+
 func _setup_gather_timer() -> Timer:
 	var timer: Timer = get_node_or_null("GatherTimer") as Timer
 	if timer == null:
@@ -121,7 +232,7 @@ func _setup_gather_timer() -> Timer:
 
 
 func _on_gather_tick() -> void:
-	if is_full():
+	if is_dead or is_full():
 		return
 	var node: ResourceNode = _find_nearest_mineable()
 	if node == null:
@@ -139,6 +250,94 @@ func _on_gather_tick() -> void:
 
 
 ## Находит ближайший добываемый узел среди тел внутри GatherArea.
+## Мигающая неуязвимость: зацикленный Tween гасит/восстанавливает прозрачность;
+## по истечении времени _end_invulnerability() его останавливает.
+func _start_invulnerability(duration: float) -> void:
+	_invulnerable_left = duration
+	if _invuln_tween != null and _invuln_tween.is_valid():
+		_invuln_tween.kill()
+	modulate.a = 1.0
+	_invuln_tween = create_tween()
+	_invuln_tween.set_loops()
+	_invuln_tween.tween_property(self, "modulate:a", INVULNERABILITY_BLINK_ALPHA, INVULNERABILITY_BLINK_STEP)
+	_invuln_tween.tween_property(self, "modulate:a", 1.0, INVULNERABILITY_BLINK_STEP)
+
+
+func _end_invulnerability() -> void:
+	_invulnerable_left = 0.0
+	if _invuln_tween != null and _invuln_tween.is_valid():
+		_invuln_tween.kill()
+	_invuln_tween = null
+	modulate.a = 1.0
+
+
+## Скрывает/показывает визуал игрока (спрайт, рюкзак, полоску HP) при смерти.
+func _set_player_visible(show_player: bool) -> void:
+	if _sprite != null:
+		_sprite.visible = show_player
+	if _visuals != null:
+		_visuals.visible = show_player
+	if _hp_bar != null:
+		_hp_bar.visible = show_player
+
+
+## Возвращает Timer возрождения (берёт существующий или создаёт).
+func _setup_respawn_timer() -> Timer:
+	var timer: Timer = get_node_or_null("RespawnTimer") as Timer
+	if timer == null:
+		timer = Timer.new()
+		timer.name = "RespawnTimer"
+		add_child(timer)
+	timer.wait_time = RESPAWN_DELAY
+	timer.one_shot = true
+	timer.autostart = false
+	if not timer.timeout.is_connected(_respawn):
+		timer.timeout.connect(_respawn)
+	return timer
+
+
+## Создаёт компактную полоску HP над головой (как у зомби): фон + цветная заливка.
+func _build_hp_bar() -> void:
+	if _hp_bar != null:
+		return
+	_hp_bar = Node2D.new()
+	_hp_bar.name = "HpBar"
+	_hp_bar.position = Vector2(0.0, HP_BAR_OFFSET_Y)
+	_hp_bar.z_index = 5
+	var origin: Vector2 = Vector2(-HP_BAR_WIDTH * 0.5, -HP_BAR_HEIGHT * 0.5)
+	var bg: ColorRect = ColorRect.new()
+	bg.name = "Background"
+	bg.color = HP_BAR_BG_COLOR
+	bg.position = origin
+	bg.size = Vector2(HP_BAR_WIDTH, HP_BAR_HEIGHT)
+	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hp_bar.add_child(bg)
+	_hp_bar_fill = ColorRect.new()
+	_hp_bar_fill.name = "Fill"
+	_hp_bar_fill.color = HP_BAR_FULL_COLOR
+	_hp_bar_fill.position = origin
+	_hp_bar_fill.size = Vector2(HP_BAR_WIDTH, HP_BAR_HEIGHT)
+	_hp_bar_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hp_bar.add_child(_hp_bar_fill)
+	add_child(_hp_bar)
+	_refresh_hp_bar()
+
+
+## Пересчитывает ширину и цвет заливки по текущему HP (зелёный -> красный).
+func _refresh_hp_bar() -> void:
+	if _hp_bar_fill == null:
+		return
+	var ratio: float = 0.0
+	if max_hp > 0:
+		ratio = clampf(float(current_hp) / float(max_hp), 0.0, 1.0)
+	_hp_bar_fill.size = Vector2(HP_BAR_WIDTH * ratio, HP_BAR_HEIGHT)
+	_hp_bar_fill.color = HP_BAR_EMPTY_COLOR.lerp(HP_BAR_FULL_COLOR, ratio)
+
+
+func _announce_hp() -> void:
+	player_hp_changed.emit(current_hp, max_hp)
+
+
 func _find_nearest_mineable() -> ResourceNode:
 	if _gather_area == null:
 		return null
@@ -170,7 +369,7 @@ func get_grenade_cooldown_left() -> float:
 ## Точка — ближайший враг в радиусе AUTO_FIRE_RANGE, иначе — перед игроком по направлению движения.
 ## Возвращает true, если бросок состоялся (модуль есть и перезарядка прошла).
 func throw_grenade() -> bool:
-	if not has_grenade_module() or _grenade_cooldown_left > 0.0:
+	if is_dead or not has_grenade_module() or _grenade_cooldown_left > 0.0:
 		return false
 	_grenade_cooldown_left = GRENADE_COOLDOWN
 	var center: Vector2 = _get_grenade_target()
@@ -232,6 +431,8 @@ func _find_nearest_enemy(radius: float) -> Node2D:
 
 ## Автострельба: каждые AUTO_FIRE_INTERVAL сек выстрел по ближайшему врагу в радиусе AUTO_FIRE_RANGE.
 func _on_auto_fire_tick() -> void:
+	if is_dead:
+		return
 	# Модуль «Разведдрон» ускоряет автострельбу вдвое.
 	if bool(GameManager.get_modifier("has_drone_module", false)):
 		_auto_fire_timer.wait_time = AUTO_FIRE_INTERVAL * 0.5

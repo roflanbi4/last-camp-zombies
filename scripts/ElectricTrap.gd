@@ -39,8 +39,8 @@ const ZONE_RING_WIDTH: float = 2.0
 const ZONE_RING_SEGMENTS: int = 32
 
 ## Радиус действия ловушки (замедление + цепная молния), px.
-## Совпадает с радиусом CircleShape2D в сцене ElectricTrap.tscn (36).
-@export var attack_range: float = 36.0
+## Радиус дочернего CollisionShape2D синхронизируется с этим значением в _ready().
+@export var attack_range: float = 75.0
 
 ## Множитель урона цепной молнии от уровней улучшения здания (по умолчанию 1.0).
 var damage_multiplier: float = 1.0
@@ -61,9 +61,26 @@ func _ready() -> void:
 		body_entered.connect(_on_body_entered)
 	if not body_exited.is_connected(_on_body_exited):
 		body_exited.connect(_on_body_exited)
+	_sync_collision_radius()
 	_chain_timer = _setup_timer("ChainTimer", CHAIN_INTERVAL, _on_chain_tick)
 	_slow_timer = _setup_timer("SlowTimer", SLOW_REFRESH_TIME, _on_slow_tick)
 	_build_range_visuals()
+
+
+## Приводит радиус CollisionShape2D к attack_range: копия формы создаётся,
+## чтобы не менять общий ресурс CircleShape2D из сцены ElectricTrap.tscn.
+func _sync_collision_radius() -> void:
+	var shape_node: CollisionShape2D = get_node_or_null("CollisionShape2D") as CollisionShape2D
+	if shape_node == null:
+		return
+	if shape_node.shape is CircleShape2D:
+		var circle: CircleShape2D = (shape_node.shape as CircleShape2D).duplicate() as CircleShape2D
+		circle.radius = attack_range
+		shape_node.shape = circle
+	else:
+		var new_circle: CircleShape2D = CircleShape2D.new()
+		new_circle.radius = attack_range
+		shape_node.shape = new_circle
 
 
 ## Программно рисует постоянную зону действия ловушки: полупрозрачный голубой

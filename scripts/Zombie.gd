@@ -14,6 +14,7 @@ const WORLD_LAYER_BIT: int = 1
 const ENEMIES_GROUP: String = "enemies"
 const CAMPFIRE_GROUP: String = "campfire"
 const BARRICADE_GROUP: String = "barricade"
+const PLAYER_GROUP: String = "player"
 
 ## Рост HP и урона за каждую ночь: множитель = 1.0 + (wave - 1) * 0.22.
 const NIGHT_HP_FACTOR: float = 0.22
@@ -29,6 +30,29 @@ const STATS: Dictionary = {
 	"spitter": [25.0, 45.0, 7.0, 180.0],
 	"brute": [180.0, 32.0, 40.0, 26.0],
 }
+
+## Визуальный масштаб по типу: масштабирует спрайт и радиус коллизии зомби.
+const TYPE_SCALE: Dictionary = {
+	"walker": 1.0,
+	"runner": 0.85,
+	"spitter": 1.0,
+	"brute": 1.65,
+}
+## Оттенок спрайта по типу: runner — оранжевый, spitter — ядовито-зелёный, brute — тёмно-красный.
+const TYPE_TINT: Dictionary = {
+	"walker": Color(0.45, 0.7, 0.4, 1.0),
+	"runner": Color(1.0, 0.6, 0.25, 1.0),
+	"spitter": Color(0.45, 1.0, 0.35, 1.0),
+	"brute": Color(0.65, 0.2, 0.2, 1.0),
+}
+const DEFAULT_TINT: Color = Color(0.45, 0.7, 0.4, 1.0)
+
+## Охранник дневного ящика: агрится, когда игрок ближе GUARD_AGGRO_RADIUS к посту,
+## и возвращается на пост, если игрок дальше GUARD_LEASH_RADIUS или мёртв.
+const GUARD_AGGRO_RADIUS: float = 180.0
+const GUARD_LEASH_RADIUS: float = 280.0
+## Порог «вернулся на пост», px.
+const GUARD_ARRIVE_EPSILON: float = 4.0
 
 ## Интервал атаки, сек.
 const ATTACK_INTERVAL: float = 1.0
@@ -57,6 +81,8 @@ const HP_BAR_EMPTY_COLOR: Color = Color(0.9, 0.15, 0.15, 1.0)
 
 ## Тип зомби. Значения: "walker" | "runner" | "spitter" | "brute".
 @export_enum("walker", "runner", "spitter", "brute") var zombie_type: String = "walker"
+## Режим охранника дневного ящика (включается set_guard_mode).
+var is_guard: bool = false
 
 var max_hp: int = 0
 var current_hp: int = 0
@@ -71,6 +97,7 @@ signal hp_changed(current_hp: int, max_hp: int)
 var _slow_factor: float = 0.0
 var _attack_target: Node2D = null
 var _campfire: Node2D = null
+var _player: Node2D = null
 var _attack_timer: Timer = null
 var _hit_tween: Tween = null
 var _is_dead: bool = false
@@ -78,6 +105,17 @@ var _wave: int = 1
 var _configured: bool = false
 var _hp_bar: Node2D = null
 var _hp_bar_fill: ColorRect = null
+## Пост охранника и флаг агрессии (гистерезис 180/280 px).
+var _guard_pos: Vector2 = Vector2.ZERO
+var _guard_aggro: bool = false
+## Визуал: спрайт/коллизия и их базовые значения из сцены (до масштаба типа).
+var _sprite: Sprite2D = null
+var _collision_shape: CollisionShape2D = null
+var _base_sprite_scale: Vector2 = Vector2.ONE
+var _base_shape_radius: float = ZOMBIE_RADIUS
+## Итоговый масштаб типа и радиус тела (для расчёта досягаемости атаки).
+var _type_scale: float = 1.0
+var _body_radius: float = ZOMBIE_RADIUS
 
 
 func _ready() -> void:
@@ -86,6 +124,7 @@ func _ready() -> void:
 	collision_mask = WORLD_LAYER_BIT
 	motion_mode = CharacterBody2D.MOTION_MODE_FLOATING
 	add_to_group(ENEMIES_GROUP)
+	_capture_base_visuals()
 	_attack_timer = _setup_attack_timer()
 	if not _configured:
 		_wave = _read_current_wave()
@@ -99,6 +138,9 @@ func _ready() -> void:
 
 func _physics_process(_delta: float) -> void:
 	if _is_dead:
+		return
+	if is_guard:
+		_process_guard()
 		return
 	var target: Node2D = _pick_target()
 	if target != null:
@@ -119,6 +161,16 @@ func configure(type: String, wave: int) -> void:
 	# Если узел уже в дереве (ручной спавн) — сразу пересчитываем характеристики.
 	if is_inside_tree():
 		_apply_stats()
+
+
+## Включает режим охранника дневного ящика: пока игрок дальше GUARD_AGGRO_RADIUS
+## от поста guard_pos — стоит на месте; подошёл ближе (и жив) — преследует и
+## атакует; отбежал дальше GUARD_LEASH_RADIUS или умер — возвращается на пост.
+func set_guard_mode(guard_pos: Vector2) -> void:
+	is_guard = true
+	_guard_pos = guard_pos
+	_guard_aggro = false
+	velocity = Vector2.ZERO
 
 
 # --- Урон / смерть ----------------------------------------------------------
@@ -166,11 +218,16 @@ func get_zombie_type() -> String:
 
 # --- Цели и движение --------------------------------------------------------
 
-## Цель для атаки прямо сейчас: костёр в зоне досягаемости или баррикада под носом.
+## Цель для атаки прямо сейчас: костёр в зоне досягаемости, живой игрок,
+## которого зомби коснулся по пути, или баррикада под носом.
 func _pick_target() -> Node2D:
 	var fire: Node2D = _get_campfire()
 	if fire != null and _in_attack_position(fire):
 		return fire
+	# Живой игрок на пути к костру: зомби бьёт его, если дотянулся.
+	var player: Node2D = _get_player()
+	if player != null and _is_valid_target(player) and _in_attack_position(player):
+		return player
 	if _is_valid_target(_attack_target) and _in_attack_position(_attack_target):
 		return _attack_target
 	return null
@@ -228,7 +285,7 @@ func _end_attack() -> void:
 ## Без этого костёр (радиус 22 + радиус зомби 10) с attack_range = 22
 ## физически недостижим и таймер атаки никогда бы не запускался.
 func _in_attack_position(target: Node2D) -> bool:
-	var reach: float = maxf(attack_range, ZOMBIE_RADIUS + _target_extent_radius(target))
+	var reach: float = maxf(attack_range, _body_radius + _target_extent_radius(target))
 	return global_position.distance_to(target.global_position) <= reach + ATTACK_REACH_MARGIN
 
 
@@ -256,6 +313,9 @@ func _is_valid_target(target: Node2D) -> bool:
 		return false
 	if target.has_method("is_destroyed") and target.is_destroyed():
 		return false
+	# Мёртвый игрок (до возрождения) — не цель.
+	if target is Player and (target as Player).is_dead:
+		return false
 	return true
 
 
@@ -268,6 +328,74 @@ func _get_campfire() -> Node2D:
 	else:
 		_campfire = null
 	return _campfire
+
+
+## Живой игрок из группы "player" (или null, если его нет в сцене).
+func _get_player() -> Node2D:
+	if _player != null and is_instance_valid(_player):
+		return _player
+	var node: Node = get_tree().get_first_node_in_group(PLAYER_GROUP)
+	if node is Node2D:
+		_player = node as Node2D
+	else:
+		_player = null
+	return _player
+
+
+func _is_player_alive(player: Node2D) -> bool:
+	if player == null or not is_instance_valid(player):
+		return false
+	if player is Player:
+		return not (player as Player).is_dead
+	return true
+
+
+# --- Режим охранника --------------------------------------------------------
+
+## Поведение охранника дневного ящика: стоит на посту, пока игрок далеко;
+## при подходе ближе GUARD_AGGRO_RADIUS бежит за игроком и атакует его;
+## при отходе игрока дальше GUARD_LEASH_RADIUS или его смерти возвращается на пост.
+func _process_guard() -> void:
+	var player: Node2D = _get_player()
+	var player_alive: bool = _is_player_alive(player)
+	var dist_to_post: float = INF
+	if player_alive:
+		dist_to_post = player.global_position.distance_to(_guard_pos)
+	# Гистерезис: агримся на 180 px, отпускаем на 280 px или при смерти игрока.
+	if player_alive and dist_to_post <= GUARD_AGGRO_RADIUS:
+		_guard_aggro = true
+	elif not player_alive or dist_to_post > GUARD_LEASH_RADIUS:
+		_guard_aggro = false
+	if not _guard_aggro:
+		_attack_target = null
+		_end_attack()
+		_guard_return_to_post()
+		return
+	# Погоня за игроком: в зоне удара — бьём, иначе бежим к нему.
+	if _in_attack_position(player):
+		velocity = Vector2.ZERO
+		_begin_attack(player)
+	else:
+		_end_attack()
+		_chase_target(player)
+	move_and_slide()
+
+
+func _chase_target(target: Node2D) -> void:
+	var to_target: Vector2 = target.global_position - global_position
+	if to_target.length_squared() <= 0.0001:
+		velocity = Vector2.ZERO
+		return
+	velocity = to_target.normalized() * _effective_speed()
+
+
+func _guard_return_to_post() -> void:
+	var to_post: Vector2 = _guard_pos - global_position
+	if to_post.length_squared() <= GUARD_ARRIVE_EPSILON * GUARD_ARRIVE_EPSILON:
+		velocity = Vector2.ZERO
+		return
+	velocity = to_post.normalized() * _effective_speed()
+	move_and_slide()
 
 
 # --- События таймеров -------------------------------------------------------
@@ -296,8 +424,41 @@ func _apply_stats() -> void:
 	damage = maxi(roundi(base_damage * (1.0 + nights * NIGHT_DAMAGE_FACTOR)), 1)
 	speed = base_speed * (1.0 + nights * NIGHT_SPEED_FACTOR)
 	attack_range = base_range
+	# Визуал и коллизия зависят от типа (walker/runner/spitter/brute).
+	_apply_type_visuals()
 	current_hp = max_hp
 	hp_changed.emit(current_hp, max_hp)
+
+
+# --- Визуал типа ------------------------------------------------------------
+
+## Запоминает базовые параметры спрайта и коллизии из сцены (до масштаба типа).
+func _capture_base_visuals() -> void:
+	_sprite = get_node_or_null("Sprite2D") as Sprite2D
+	if _sprite != null:
+		_base_sprite_scale = _sprite.scale
+	_collision_shape = get_node_or_null("CollisionShape2D") as CollisionShape2D
+	if _collision_shape != null and _collision_shape.shape is CircleShape2D:
+		_base_shape_radius = (_collision_shape.shape as CircleShape2D).radius
+
+
+## Применяет масштаб и оттенок по типу: walker = 1.0, runner = 0.85 (оранжевый),
+## spitter = 1.0 (ядовито-зелёный), brute = 1.65 (тёмно-красный).
+## Масштабируются спрайт и радиус CircleShape2D коллизии (радиус дублируется,
+## чтобы не менять общий ресурс формы других зомби).
+func _apply_type_visuals() -> void:
+	_type_scale = float(TYPE_SCALE.get(zombie_type, 1.0))
+	var tint: Color = DEFAULT_TINT
+	if TYPE_TINT.has(zombie_type):
+		tint = TYPE_TINT[zombie_type]
+	if _sprite != null:
+		_sprite.scale = _base_sprite_scale * _type_scale
+		_sprite.modulate = tint
+	_body_radius = _base_shape_radius * _type_scale
+	if _collision_shape != null and _collision_shape.shape is CircleShape2D:
+		var circle: CircleShape2D = (_collision_shape.shape as CircleShape2D).duplicate() as CircleShape2D
+		circle.radius = _body_radius
+		_collision_shape.shape = circle
 
 
 ## Номер волны из DayNightManager (когда зомби заспавнен вручную, без configure()).
@@ -339,7 +500,7 @@ func _build_hp_bar() -> void:
 		return
 	_hp_bar = Node2D.new()
 	_hp_bar.name = "HpBar"
-	_hp_bar.position = Vector2(0.0, HP_BAR_OFFSET_Y)
+	_hp_bar.position = Vector2(0.0, HP_BAR_OFFSET_Y * _type_scale)
 	_hp_bar.z_index = 5
 	_hp_bar.visible = false
 	var origin: Vector2 = Vector2(-HP_BAR_WIDTH * 0.5, -HP_BAR_HEIGHT * 0.5)

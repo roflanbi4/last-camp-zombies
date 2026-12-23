@@ -125,10 +125,12 @@ func _spawn_escort(center: Vector2) -> void:
 		var offset: Vector2 = Vector2.RIGHT.rotated(randf() * TAU) * randf_range(ESCORT_OFFSET_MIN, ESCORT_OFFSET_MAX)
 		zombie.global_position = center + offset
 		# Охранник должен быть уязвим для автострельбы и гранаты игрока:
-		# слой 4 (Enemies) + группа "enemies". При этом он остаётся неподвижным
-		# (физика выключена) до своей гибели или наступления ночи (тогда удаляется).
+		# слой 4 (Enemies) + группа "enemies". Режим охранника: стоит на посту
+		# (своей точке спавна), пока игрок дальше 180 px; при подходе игрока
+		# бежит за ним и атакует; при отходе дальше 280 px или смерти игрока
+		# возвращается на пост. Ночью (или после гибели) охранник удаляется.
 		zombie.collision_layer = ZOMBIE_ENEMIES_LAYER_BIT
-		zombie.set_physics_process(false)
+		zombie.set_guard_mode(zombie.global_position)
 		if not zombie.is_in_group(ENEMIES_GROUP):
 			zombie.add_to_group(ENEMIES_GROUP)
 		_sleeping_zombies.append(zombie)
