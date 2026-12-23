@@ -144,6 +144,8 @@ func _build_joystick() -> void:
 	_joy_base.gui_input.connect(_on_joystick_gui_input)
 	_joy_base.draw.connect(_draw_joystick)
 	add_child(_joy_base)
+	# На ПК (нет тачскрина) джойстик скрыт, на мобильных/касаниях — виден.
+	_joy_base.visible = DisplayServer.is_touchscreen_available()
 
 
 func _build_action_buttons() -> void:

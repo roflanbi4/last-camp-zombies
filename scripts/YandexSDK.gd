@@ -11,6 +11,9 @@ const SAVE_PATH: String = "user://save.json"
 const JS_SDK_NAME: String = "ysdk"
 ## Длительность имитации рекламы на ПК, сек (для проверки пауз).
 const DESKTOP_AD_DELAY: float = 0.5
+## JS-загрузка сохранения: ysdk.getPlayer().then(p => p.getData()) -> колбэк на window.
+## Значение d.save (строка JSON) передаётся в window.__godotSaveDataCallback; null — нет сейва/ошибка.
+const JS_LOAD_DATA: String = "if (!window.ysdk || !window.ysdk.getPlayer) { window.__godotSaveDataCallback(null); } else { window.ysdk.getPlayer().then(p => p.getData()).then(d => { var v = (d && d.save !== undefined) ? d.save : d; var raw = (v == null) ? null : ((typeof v === 'string') ? v : JSON.stringify(v)); window.__godotSaveDataCallback(raw); }).catch(() => window.__godotSaveDataCallback(null)); }"
 
 ## Сигналы для подписчиков (показ рекламы начат / завершён).
 signal ad_started
@@ -19,6 +22,8 @@ signal ad_finished(rewarded: bool)
 var _is_web: bool = false
 ## Ссылки на JS-колбэки: без них сборщик мусора удалит их до вызова.
 var _js_callbacks: Array = []
+## Держим ссылку на JS-колбэк загрузки данных, чтобы GC его не удалил.
+var _load_data_callback: JavaScriptObject = null
 var _ad_running: bool = false
 var _sound_was_muted: bool = false
 
@@ -48,8 +53,7 @@ func save_data(data: Dictionary) -> void:
 	file.close()
 
 
-## Загружает словарь. Пустой словарь, если сохранения нет или файл повреждён.
-## В браузере Яндекс SDK асинхронный; здесь возвращается пусто (см. ограничения в ответе).
+## Загружает словарь синхронно (ПК). В браузере возвращает пусто — используй load_data_async().
 func load_data() -> Dictionary:
 	if _is_web:
 		return {}
@@ -63,6 +67,31 @@ func load_data() -> Dictionary:
 	if parsed is Dictionary:
 		return parsed as Dictionary
 	return {}
+
+
+## Асинхронная загрузка сохранения. В вебе — через window.ysdk.getPlayer().then(p => p.getData()),
+## результат передаётся в on_loaded(data: Dictionary) (пустой словарь — сейва нет / ошибка).
+## На ПК (или без SDK) on_loaded вызывается сразу с результатом load_data().
+func load_data_async(on_loaded: Callable) -> void:
+	if not _is_web:
+		if on_loaded.is_valid():
+			on_loaded.call(load_data())
+		return
+	_load_data_callback = JavaScriptBridge.create_callback(_on_web_data_loaded.bind(on_loaded))
+	var window_obj: JavaScriptObject = JavaScriptBridge.get_interface("window")
+	window_obj.__godotSaveDataCallback = _load_data_callback
+	JavaScriptBridge.eval(JS_LOAD_DATA)
+
+
+## JS-колбэк загрузки: args[0] — строка JSON (или null). Парсим и передаём словарь в on_loaded.
+func _on_web_data_loaded(args: Array, on_loaded: Callable) -> void:
+	var data: Dictionary = {}
+	if not args.is_empty() and args[0] != null:
+		var parsed: Variant = JSON.parse_string(str(args[0]))
+		if parsed is Dictionary:
+			data = parsed as Dictionary
+	if on_loaded.is_valid():
+		on_loaded.call(data)
 
 
 ## Межстраничная реклама (между экранами). Пауза и выключение звука на время показа.

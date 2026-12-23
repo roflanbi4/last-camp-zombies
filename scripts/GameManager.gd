@@ -163,9 +163,14 @@ func save_progress() -> void:
 
 
 ## Загружает сохранение (вызывать один раз при старте игры).
+## На ПК колбэк вызывается синхронно, в браузере — асинхронно по завершении промиса Yandex SDK.
 func load_progress() -> void:
-	var data: Dictionary = YandexSDK.load_data()
-	# Пустые данные (веб: загрузка асинхронна / сохранения нет) — не сбрасываем текущий прогресс.
+	YandexSDK.load_data_async(_on_progress_loaded)
+
+
+## Колбэк загрузки сохранения: применяет gears и meta_upgrades, обновляет UI через сигналы.
+func _on_progress_loaded(data: Dictionary) -> void:
+	# Пустые данные (сохранения нет / ошибка загрузки) — не сбрасываем текущий прогресс.
 	if data.is_empty():
 		return
 	gears = int(data.get("gears", 0))

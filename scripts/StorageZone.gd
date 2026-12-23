@@ -11,7 +11,7 @@ const PLAYER_LAYER_BIT: int = 2
 const STORAGE_GROUP: String = "storage"
 
 ## Интервал сбора ресурсов со стоящих внутри тел, сек.
-@export var drain_interval: float = 0.5
+@export var drain_interval: float = 0.1
 
 var _drain_timer: Timer = null
 

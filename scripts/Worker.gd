@@ -46,6 +46,8 @@ var _hit_tween: Tween = null
 
 func _ready() -> void:
 	collision_layer = PLAYER_LAYER_BIT
+	# Рабочие ни с чем не сталкиваются физически: не застревают в Костре и постройках.
+	collision_mask = 0
 	# Бонус вместимости из апгрейдов (GameManager: worker_capacity_bonus).
 	max_capacity += int(GameManager.get_modifier("worker_capacity_bonus", 0))
 	_gather_timer = _setup_timer("GatherTimer", gather_interval, false, _on_gather_tick)

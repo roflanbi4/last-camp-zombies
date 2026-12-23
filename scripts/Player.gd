@@ -232,6 +232,9 @@ func _find_nearest_enemy(radius: float) -> Node2D:
 
 ## Автострельба: каждые AUTO_FIRE_INTERVAL сек выстрел по ближайшему врагу в радиусе AUTO_FIRE_RANGE.
 func _on_auto_fire_tick() -> void:
+	# Модуль «Разведдрон» ускоряет автострельбу вдвое.
+	if bool(GameManager.get_modifier("has_drone_module", false)):
+		_auto_fire_timer.wait_time = AUTO_FIRE_INTERVAL * 0.5
 	if bullet_scene == null or get_parent() == null:
 		return
 	var target: Node2D = _find_nearest_enemy(AUTO_FIRE_RANGE)
