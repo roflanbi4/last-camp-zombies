@@ -32,6 +32,27 @@ const WOOD_TEXT_COLOR: Color = Color(0.85, 0.6, 0.35)
 const SCRAP_TEXT_COLOR: Color = Color(0.75, 0.8, 0.85)
 const GEARS_TEXT_COLOR: Color = Color(1.0, 0.85, 0.35)
 
+## Оформление HUD: тёмно-графитовая палитра с оранжевым акцентом.
+const TOP_BAR_BG_COLOR: Color = Color(0.11, 0.12, 0.15, 0.92)
+const TOP_BAR_BORDER_COLOR: Color = Color(0.26, 0.28, 0.33, 0.95)
+const TOP_BAR_PADDING: Vector2 = Vector2(16.0, 8.0)
+const ACCENT_COLOR: Color = Color(0.902, 0.494, 0.133) # #e67e22
+const BUTTON_BG_COLOR: Color = Color(0.11, 0.12, 0.15, 0.96)
+const BUTTON_HOVER_BG_COLOR: Color = Color(0.20, 0.22, 0.27, 0.98)
+const BUTTON_PRESSED_BG_COLOR: Color = Color(0.08, 0.09, 0.12, 0.98)
+const BUTTON_DISABLED_BG_COLOR: Color = Color(0.14, 0.14, 0.16, 0.85)
+const BUTTON_DISABLED_BORDER_COLOR: Color = Color(0.35, 0.36, 0.40, 1.0)
+const BUTTON_TEXT_COLOR: Color = Color(1.0, 0.92, 0.78)
+## Мини-иконки ресурсов рядом со счётчиками.
+const ICON_SIZE: float = 24.0
+const WOOD_ICON: Texture2D = preload("res://assets/sprites/wood_icon.png")
+const SCRAP_ICON: Texture2D = preload("res://assets/sprites/scrap_icon.png")
+## Полоса здоровья Костра: ярко-оранжевая заливка с тёмной окантовкой.
+const HP_BAR_BG_COLOR: Color = Color(0.08, 0.09, 0.11, 0.95)
+const HP_BAR_BORDER_COLOR: Color = Color(0.0, 0.0, 0.0, 0.9)
+const HP_BAR_FILL_COLOR: Color = Color(1.0, 0.52, 0.12, 1.0)
+const HP_BAR_FILL_BORDER_COLOR: Color = Color(0.45, 0.18, 0.03, 1.0)
+
 const MOVE_ACTIONS: Array[StringName] = [&"ui_left", &"ui_right", &"ui_up", &"ui_down"]
 
 ## Надпись «Возрождение через: X.Xс» по центру экрана во время смерти игрока.
@@ -102,22 +123,38 @@ func _process(_delta: float) -> void:
 # --- Построение интерфейса ------------------------------------------------
 
 func _build_top_bar() -> void:
+	var panel: PanelContainer = PanelContainer.new()
+	panel.name = "TopBarPanel"
+	panel.anchor_left = 0.0
+	panel.anchor_right = 1.0
+	panel.anchor_top = 0.0
+	panel.anchor_bottom = 0.0
+	panel.offset_left = EDGE_MARGIN * 0.5
+	panel.offset_right = -EDGE_MARGIN * 0.5
+	panel.offset_top = EDGE_MARGIN * 0.5
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var panel_style: StyleBoxFlat = StyleBoxFlat.new()
+	panel_style.bg_color = TOP_BAR_BG_COLOR
+	panel_style.border_color = TOP_BAR_BORDER_COLOR
+	panel_style.set_border_width_all(2)
+	panel_style.set_corner_radius_all(10)
+	panel_style.content_margin_left = TOP_BAR_PADDING.x
+	panel_style.content_margin_right = TOP_BAR_PADDING.x
+	panel_style.content_margin_top = TOP_BAR_PADDING.y
+	panel_style.content_margin_bottom = TOP_BAR_PADDING.y
+	panel.add_theme_stylebox_override("panel", panel_style)
+	add_child(panel)
+
 	var bar: HBoxContainer = HBoxContainer.new()
-	bar.anchor_left = 0.0
-	bar.anchor_right = 1.0
-	bar.anchor_top = 0.0
-	bar.anchor_bottom = 0.0
-	bar.offset_left = EDGE_MARGIN
-	bar.offset_right = -EDGE_MARGIN
-	bar.offset_top = EDGE_MARGIN * 0.5
 	bar.add_theme_constant_override("separation", 18)
-	add_child(bar)
+	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.add_child(bar)
 
 	_wood_label = _make_label(WOOD_TEXT_COLOR)
 	_scrap_label = _make_label(SCRAP_TEXT_COLOR)
 	_gears_label = _make_label(GEARS_TEXT_COLOR)
-	bar.add_child(_wood_label)
-	bar.add_child(_scrap_label)
+	bar.add_child(_make_resource_group(WOOD_ICON, _wood_label))
+	bar.add_child(_make_resource_group(SCRAP_ICON, _scrap_label))
 	bar.add_child(_gears_label)
 
 	bar.add_child(_make_spacer())
@@ -133,12 +170,49 @@ func _build_top_bar() -> void:
 	hp_title.text = "Костёр"
 	bar.add_child(hp_title)
 	_hp_bar = ProgressBar.new()
-	_hp_bar.custom_minimum_size = Vector2(180.0, 20.0)
+	_hp_bar.custom_minimum_size = Vector2(180.0, 22.0)
 	_hp_bar.show_percentage = false
 	_hp_bar.max_value = 1.0
 	_hp_bar.value = 1.0
 	_hp_bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_hp_bar.add_theme_stylebox_override("background", _make_hp_bar_background())
+	_hp_bar.add_theme_stylebox_override("fill", _make_hp_bar_fill())
 	bar.add_child(_hp_bar)
+
+
+## Группа «иконка ресурса + счётчик» для верхней панели.
+func _make_resource_group(icon_texture: Texture2D, label: Label) -> HBoxContainer:
+	var group: HBoxContainer = HBoxContainer.new()
+	group.add_theme_constant_override("separation", 6)
+	group.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var icon: TextureRect = TextureRect.new()
+	icon.texture = icon_texture
+	icon.custom_minimum_size = Vector2(ICON_SIZE, ICON_SIZE)
+	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	group.add_child(icon)
+	group.add_child(label)
+	return group
+
+
+func _make_hp_bar_background() -> StyleBoxFlat:
+	var style: StyleBoxFlat = StyleBoxFlat.new()
+	style.bg_color = HP_BAR_BG_COLOR
+	style.border_color = HP_BAR_BORDER_COLOR
+	style.set_border_width_all(2)
+	style.set_corner_radius_all(6)
+	return style
+
+
+func _make_hp_bar_fill() -> StyleBoxFlat:
+	var style: StyleBoxFlat = StyleBoxFlat.new()
+	style.bg_color = HP_BAR_FILL_COLOR
+	style.border_color = HP_BAR_FILL_BORDER_COLOR
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(4)
+	return style
 
 
 func _build_joystick() -> void:
@@ -233,7 +307,35 @@ func _make_button(text: String) -> Button:
 	# FOCUS_NONE: иначе сфокусированная кнопка перехватит Пробел (ui_accept) и выстрелит дважды.
 	button.focus_mode = Control.FOCUS_NONE
 	button.add_theme_font_size_override("font_size", 18)
+	_apply_hud_button_style(button)
 	return button
+
+
+## Контрастная кнопка HUD: тёмно-графитовый фон, оранжевая рамка 2 px, скругление 8 px.
+func _apply_hud_button_style(button: Button) -> void:
+	button.add_theme_stylebox_override("normal", _make_hud_button_style(BUTTON_BG_COLOR, ACCENT_COLOR))
+	button.add_theme_stylebox_override("hover", _make_hud_button_style(BUTTON_HOVER_BG_COLOR, ACCENT_COLOR.lightened(0.25)))
+	button.add_theme_stylebox_override("pressed", _make_hud_button_style(BUTTON_PRESSED_BG_COLOR, ACCENT_COLOR.darkened(0.15)))
+	button.add_theme_stylebox_override("focus", _make_hud_button_style(BUTTON_BG_COLOR, ACCENT_COLOR))
+	button.add_theme_stylebox_override("disabled", _make_hud_button_style(BUTTON_DISABLED_BG_COLOR, BUTTON_DISABLED_BORDER_COLOR))
+	button.add_theme_color_override("font_color", BUTTON_TEXT_COLOR)
+	button.add_theme_color_override("font_hover_color", Color(1.0, 0.98, 0.92))
+	button.add_theme_color_override("font_pressed_color", Color(1.0, 0.85, 0.65))
+	button.add_theme_color_override("font_focus_color", BUTTON_TEXT_COLOR)
+	button.add_theme_color_override("font_disabled_color", Color(0.55, 0.56, 0.60))
+
+
+func _make_hud_button_style(bg: Color, border: Color) -> StyleBoxFlat:
+	var style: StyleBoxFlat = StyleBoxFlat.new()
+	style.bg_color = bg
+	style.border_color = border
+	style.set_border_width_all(2)
+	style.set_corner_radius_all(8)
+	style.content_margin_left = 16.0
+	style.content_margin_right = 16.0
+	style.content_margin_top = 8.0
+	style.content_margin_bottom = 8.0
+	return style
 
 
 # --- Джойстик (мышь + касание) --------------------------------------------

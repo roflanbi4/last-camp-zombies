@@ -15,7 +15,23 @@ const EDGE_MARGIN: float = 24.0
 const BUTTON_MIN_SIZE: Vector2 = Vector2(0.0, 56.0)
 const TITLE_COLOR: Color = Color(1.0, 0.85, 0.45)
 const GEARS_COLOR: Color = Color(1.0, 0.85, 0.35)
-const BG_COLOR: Color = Color(0.05, 0.04, 0.04, 0.9)
+## Тёмно-графитовая палитра с оранжевым акцентом (как в HUD и карточках).
+const BG_COLOR: Color = Color(0.03, 0.04, 0.06, 0.9)
+const PANEL_BG_COLOR: Color = Color(0.11, 0.12, 0.15, 0.98)
+const PANEL_BORDER_COLOR: Color = Color(0.26, 0.28, 0.33, 1.0)
+const PANEL_PADDING: float = 18.0
+const ACCENT_COLOR: Color = Color(0.902, 0.494, 0.133) # #e67e22
+const HOVER_ACCENT_COLOR: Color = Color(1.0, 0.62, 0.24) # #ff9e3d
+const PRESSED_ACCENT_COLOR: Color = Color(0.72, 0.38, 0.09)
+const BUTTON_BG_COLOR: Color = Color(0.15, 0.16, 0.20, 0.98)
+const BUTTON_HOVER_BG_COLOR: Color = Color(0.21, 0.23, 0.28, 0.98)
+const BUTTON_PRESSED_BG_COLOR: Color = Color(0.11, 0.12, 0.15, 0.98)
+const BUTTON_BORDER_COLOR: Color = Color(0.32, 0.34, 0.40, 1.0)
+const BUTTON_TEXT_COLOR: Color = Color(0.93, 0.94, 0.96)
+const BUTTON_DISABLED_BG_COLOR: Color = Color(0.12, 0.12, 0.14, 0.85)
+const BUTTON_DISABLED_BORDER_COLOR: Color = Color(0.24, 0.25, 0.29, 0.9)
+const BUTTON_DISABLED_TEXT_COLOR: Color = Color(0.45, 0.46, 0.50)
+const PLAY_TEXT_COLOR: Color = Color(0.10, 0.08, 0.05)
 
 ## Подписи улучшений: [id, название, описание эффекта].
 const UPGRADE_INFO: Array = [
@@ -98,6 +114,7 @@ func _build_ui() -> void:
 	column.add_child(_gears_label)
 
 	var panel: PanelContainer = PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", _make_panel_style())
 	column.add_child(panel)
 
 	var upgrades_box: VBoxContainer = VBoxContainer.new()
@@ -107,6 +124,8 @@ func _build_ui() -> void:
 	var header: Label = Label.new()
 	header.text = "Постоянная прокачка"
 	header.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	header.add_theme_font_size_override("font_size", 22)
+	header.add_theme_color_override("font_color", TITLE_COLOR)
 	upgrades_box.add_child(header)
 
 	for info in UPGRADE_INFO:
@@ -115,6 +134,7 @@ func _build_ui() -> void:
 		button.custom_minimum_size = BUTTON_MIN_SIZE
 		button.focus_mode = Control.FOCUS_NONE
 		button.add_theme_font_size_override("font_size", 18)
+		_apply_secondary_button_style(button)
 		button.pressed.connect(_on_upgrade_pressed.bind(upgrade_id))
 		upgrades_box.add_child(button)
 		_upgrade_buttons[upgrade_id] = button
@@ -125,8 +145,65 @@ func _build_ui() -> void:
 	play_button.custom_minimum_size = Vector2(0.0, 72.0)
 	play_button.focus_mode = Control.FOCUS_NONE
 	play_button.add_theme_font_size_override("font_size", 28)
+	_apply_accent_button_style(play_button)
 	play_button.pressed.connect(_on_play_pressed)
 	column.add_child(play_button)
+
+
+# --- Оформление (StyleBoxFlat) ----------------------------------------------
+
+func _make_panel_style() -> StyleBoxFlat:
+	var style: StyleBoxFlat = StyleBoxFlat.new()
+	style.bg_color = PANEL_BG_COLOR
+	style.border_color = PANEL_BORDER_COLOR
+	style.set_border_width_all(2)
+	style.set_corner_radius_all(14)
+	style.shadow_color = Color(0.0, 0.0, 0.0, 0.55)
+	style.shadow_size = 18
+	style.shadow_offset = Vector2(0.0, 6.0)
+	style.set_content_margin_all(PANEL_PADDING)
+	return style
+
+
+func _make_button_style(bg: Color, border: Color, border_width: int) -> StyleBoxFlat:
+	var style: StyleBoxFlat = StyleBoxFlat.new()
+	style.bg_color = bg
+	style.border_color = border
+	style.set_border_width_all(border_width)
+	style.set_corner_radius_all(10)
+	style.content_margin_left = 18.0
+	style.content_margin_right = 18.0
+	style.content_margin_top = 8.0
+	style.content_margin_bottom = 8.0
+	return style
+
+
+## Вторичная кнопка: тёмно-графитовый фон и светлая рамка (кнопки прокачки).
+func _apply_secondary_button_style(button: Button) -> void:
+	button.add_theme_stylebox_override("normal", _make_button_style(BUTTON_BG_COLOR, BUTTON_BORDER_COLOR, 2))
+	button.add_theme_stylebox_override("hover", _make_button_style(BUTTON_HOVER_BG_COLOR, ACCENT_COLOR.lightened(0.2), 2))
+	button.add_theme_stylebox_override("pressed", _make_button_style(BUTTON_PRESSED_BG_COLOR, ACCENT_COLOR.darkened(0.1), 2))
+	button.add_theme_stylebox_override("focus", _make_button_style(BUTTON_BG_COLOR, BUTTON_BORDER_COLOR, 2))
+	button.add_theme_stylebox_override("disabled", _make_button_style(BUTTON_DISABLED_BG_COLOR, BUTTON_DISABLED_BORDER_COLOR, 2))
+	button.add_theme_color_override("font_color", BUTTON_TEXT_COLOR)
+	button.add_theme_color_override("font_hover_color", Color(1.0, 0.96, 0.88))
+	button.add_theme_color_override("font_pressed_color", Color(1.0, 0.85, 0.65))
+	button.add_theme_color_override("font_focus_color", BUTTON_TEXT_COLOR)
+	button.add_theme_color_override("font_disabled_color", BUTTON_DISABLED_TEXT_COLOR)
+
+
+## Акцентная кнопка «ИГРАТЬ»: сплошная оранжевая заливка с тёмным текстом.
+func _apply_accent_button_style(button: Button) -> void:
+	button.add_theme_stylebox_override("normal", _make_button_style(ACCENT_COLOR, ACCENT_COLOR.lightened(0.15), 2))
+	button.add_theme_stylebox_override("hover", _make_button_style(HOVER_ACCENT_COLOR, HOVER_ACCENT_COLOR.lightened(0.2), 2))
+	button.add_theme_stylebox_override("pressed", _make_button_style(PRESSED_ACCENT_COLOR, PRESSED_ACCENT_COLOR.darkened(0.15), 2))
+	button.add_theme_stylebox_override("focus", _make_button_style(ACCENT_COLOR, ACCENT_COLOR.lightened(0.15), 2))
+	button.add_theme_stylebox_override("disabled", _make_button_style(BUTTON_DISABLED_BG_COLOR, BUTTON_DISABLED_BORDER_COLOR, 2))
+	button.add_theme_color_override("font_color", PLAY_TEXT_COLOR)
+	button.add_theme_color_override("font_hover_color", PLAY_TEXT_COLOR)
+	button.add_theme_color_override("font_pressed_color", PLAY_TEXT_COLOR)
+	button.add_theme_color_override("font_focus_color", PLAY_TEXT_COLOR)
+	button.add_theme_color_override("font_disabled_color", BUTTON_DISABLED_TEXT_COLOR)
 
 
 # --- Обновление текста ------------------------------------------------------

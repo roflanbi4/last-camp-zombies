@@ -29,7 +29,7 @@ const CLANK_DECAYS: Array[float] = [15.0, 21.0, 27.0, 36.0]
 const CLANK_AMPS: Array[float] = [0.45, 0.32, 0.2, 0.1]
 
 ## Имена всех звуков (ключи словаря _streams).
-const SOUND_NAMES: Array[String] = ["shoot", "chop", "clank", "flame", "zap", "build", "gear"]
+const SOUND_NAMES: Array[String] = ["shoot", "chop", "clank", "flame", "zap", "build", "gear", "explosion"]
 
 var _streams: Dictionary = {}
 var _players: Array[AudioStreamPlayer] = []
@@ -114,6 +114,7 @@ func _build_streams() -> void:
 	_streams["zap"] = _make_zap()
 	_streams["build"] = _make_build()
 	_streams["gear"] = _make_gear()
+	_streams["explosion"] = _make_explosion()
 
 
 ## Пустой буфер нужной длительности (сек).
@@ -232,6 +233,28 @@ func _make_build() -> AudioStreamWAV:
 			var lt2: float = t - 0.20
 			s = _triangle(lt2, 783.99) * exp(-lt2 * 7.0) * 0.42
 		samples[i] = s
+	return _make_stream(samples)
+
+
+## Взрыв гранаты: басовый «бум» с падающим тоном (~110 -> 32 Гц) + низкочастотный
+## рокочущий шум (двойной low-pass) и короткий щелчок атаки. Длительность ~0.6 с.
+func _make_explosion() -> AudioStreamWAV:
+	var samples: PackedFloat32Array = _alloc(0.6)
+	var lp: float = 0.0
+	var lp2: float = 0.0
+	var phase: float = 0.0
+	for i in samples.size():
+		var t: float = float(i) / float(MIX_RATE)
+		# Тон «бума» плавно падает со 110 Гц к ~32 Гц (интегрируем фазу).
+		var freq: float = 110.0 * exp(-t * 4.0) + 32.0
+		phase += TAU * freq / float(MIX_RATE)
+		var boom: float = sin(phase) * exp(-t * 5.0)
+		# Двойной low-pass даёт низкочастотный рокот без резкого «песка».
+		lp += (_noise() - lp) * 0.05
+		lp2 += (lp - lp2) * 0.08
+		var rumble: float = lp2 * exp(-t * 7.0) * 2.6
+		var crack: float = _noise() * exp(-t * 80.0) * 0.35
+		samples[i] = clampf(boom + rumble + crack, -1.0, 1.0)
 	return _make_stream(samples)
 
 

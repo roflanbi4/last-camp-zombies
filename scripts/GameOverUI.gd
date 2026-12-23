@@ -16,12 +16,28 @@ const CAMPFIRE_GROUP: String = "campfire"
 const ENEMIES_GROUP: String = "enemies"
 const REVIVE_HP_RATIO: float = 0.5
 const NUKE_RADIUS: float = 350.0
-const BG_COLOR: Color = Color(0.0, 0.0, 0.0, 0.75)
-const TITLE_COLOR: Color = Color(1.0, 0.35, 0.3)
+const BG_COLOR: Color = Color(0.03, 0.04, 0.06, 0.82)
+const TITLE_COLOR: Color = Color(1.0, 0.45, 0.35)
 const GEARS_COLOR: Color = Color(1.0, 0.85, 0.35)
 const BUTTON_MIN_SIZE: Vector2 = Vector2(360.0, 60.0)
 const PANEL_WIDTH: float = 420.0
 const EDGE_MARGIN: float = 24.0
+## Тёмно-графитовая палитра с оранжевым акцентом (как в меню и HUD).
+const PANEL_BG_COLOR: Color = Color(0.11, 0.12, 0.15, 0.98)
+const PANEL_BORDER_COLOR: Color = Color(0.26, 0.28, 0.33, 1.0)
+const PANEL_PADDING: float = 22.0
+const ACCENT_COLOR: Color = Color(0.902, 0.494, 0.133) # #e67e22
+const HOVER_ACCENT_COLOR: Color = Color(1.0, 0.62, 0.24) # #ff9e3d
+const PRESSED_ACCENT_COLOR: Color = Color(0.72, 0.38, 0.09)
+const BUTTON_BG_COLOR: Color = Color(0.15, 0.16, 0.20, 0.98)
+const BUTTON_HOVER_BG_COLOR: Color = Color(0.21, 0.23, 0.28, 0.98)
+const BUTTON_PRESSED_BG_COLOR: Color = Color(0.11, 0.12, 0.15, 0.98)
+const BUTTON_BORDER_COLOR: Color = Color(0.32, 0.34, 0.40, 1.0)
+const BUTTON_TEXT_COLOR: Color = Color(0.93, 0.94, 0.96)
+const BUTTON_DISABLED_BG_COLOR: Color = Color(0.12, 0.12, 0.14, 0.85)
+const BUTTON_DISABLED_BORDER_COLOR: Color = Color(0.24, 0.25, 0.29, 0.9)
+const BUTTON_DISABLED_TEXT_COLOR: Color = Color(0.45, 0.46, 0.50)
+const PLAY_TEXT_COLOR: Color = Color(0.10, 0.08, 0.05)
 
 var _survived_label: Label = null
 var _gears_label: Label = null
@@ -76,6 +92,21 @@ func _build_ui() -> void:
 	column.add_theme_constant_override("separation", 16)
 	center.add_child(column)
 
+	var panel: PanelContainer = PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", _make_panel_style())
+	column.add_child(panel)
+
+	var margin: MarginContainer = MarginContainer.new()
+	margin.add_theme_constant_override("margin_left", int(PANEL_PADDING))
+	margin.add_theme_constant_override("margin_right", int(PANEL_PADDING))
+	margin.add_theme_constant_override("margin_top", int(PANEL_PADDING))
+	margin.add_theme_constant_override("margin_bottom", int(PANEL_PADDING))
+	panel.add_child(margin)
+
+	var content: VBoxContainer = VBoxContainer.new()
+	content.add_theme_constant_override("separation", 16)
+	margin.add_child(content)
+
 	var title: Label = Label.new()
 	title.text = "Костёр разрушен"
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -83,20 +114,77 @@ func _build_ui() -> void:
 	title.add_theme_color_override("font_color", TITLE_COLOR)
 	title.add_theme_color_override("font_outline_color", Color.BLACK)
 	title.add_theme_constant_override("outline_size", 6)
-	column.add_child(title)
+	content.add_child(title)
 
-	_survived_label = _make_stat_label(Color.WHITE)
-	column.add_child(_survived_label)
+	_survived_label = _make_stat_label(Color(0.93, 0.94, 0.96))
+	content.add_child(_survived_label)
 	_gears_label = _make_stat_label(GEARS_COLOR)
-	column.add_child(_gears_label)
+	content.add_child(_gears_label)
 
 	_revive_button = _make_button("Второй шанс (Реклама)")
+	_apply_accent_button_style(_revive_button)
 	_revive_button.pressed.connect(_on_revive_pressed)
-	column.add_child(_revive_button)
+	content.add_child(_revive_button)
 
 	var menu_button: Button = _make_button("В главное меню")
+	_apply_secondary_button_style(menu_button)
 	menu_button.pressed.connect(_on_menu_pressed)
-	column.add_child(menu_button)
+	content.add_child(menu_button)
+
+
+# --- Оформление (StyleBoxFlat) ----------------------------------------------
+
+func _make_panel_style() -> StyleBoxFlat:
+	var style: StyleBoxFlat = StyleBoxFlat.new()
+	style.bg_color = PANEL_BG_COLOR
+	style.border_color = PANEL_BORDER_COLOR
+	style.set_border_width_all(2)
+	style.set_corner_radius_all(14)
+	style.shadow_color = Color(0.0, 0.0, 0.0, 0.55)
+	style.shadow_size = 18
+	style.shadow_offset = Vector2(0.0, 6.0)
+	return style
+
+
+func _make_button_style(bg: Color, border: Color, border_width: int) -> StyleBoxFlat:
+	var style: StyleBoxFlat = StyleBoxFlat.new()
+	style.bg_color = bg
+	style.border_color = border
+	style.set_border_width_all(border_width)
+	style.set_corner_radius_all(10)
+	style.content_margin_left = 18.0
+	style.content_margin_right = 18.0
+	style.content_margin_top = 8.0
+	style.content_margin_bottom = 8.0
+	return style
+
+
+## Вторичная кнопка: тёмно-графитовый фон и светлая рамка.
+func _apply_secondary_button_style(button: Button) -> void:
+	button.add_theme_stylebox_override("normal", _make_button_style(BUTTON_BG_COLOR, BUTTON_BORDER_COLOR, 2))
+	button.add_theme_stylebox_override("hover", _make_button_style(BUTTON_HOVER_BG_COLOR, ACCENT_COLOR.lightened(0.2), 2))
+	button.add_theme_stylebox_override("pressed", _make_button_style(BUTTON_PRESSED_BG_COLOR, ACCENT_COLOR.darkened(0.1), 2))
+	button.add_theme_stylebox_override("focus", _make_button_style(BUTTON_BG_COLOR, BUTTON_BORDER_COLOR, 2))
+	button.add_theme_stylebox_override("disabled", _make_button_style(BUTTON_DISABLED_BG_COLOR, BUTTON_DISABLED_BORDER_COLOR, 2))
+	button.add_theme_color_override("font_color", BUTTON_TEXT_COLOR)
+	button.add_theme_color_override("font_hover_color", Color(1.0, 0.96, 0.88))
+	button.add_theme_color_override("font_pressed_color", Color(1.0, 0.85, 0.65))
+	button.add_theme_color_override("font_focus_color", BUTTON_TEXT_COLOR)
+	button.add_theme_color_override("font_disabled_color", BUTTON_DISABLED_TEXT_COLOR)
+
+
+## Акцентная кнопка: сплошная оранжевая заливка с тёмным текстом.
+func _apply_accent_button_style(button: Button) -> void:
+	button.add_theme_stylebox_override("normal", _make_button_style(ACCENT_COLOR, ACCENT_COLOR.lightened(0.15), 2))
+	button.add_theme_stylebox_override("hover", _make_button_style(HOVER_ACCENT_COLOR, HOVER_ACCENT_COLOR.lightened(0.2), 2))
+	button.add_theme_stylebox_override("pressed", _make_button_style(PRESSED_ACCENT_COLOR, PRESSED_ACCENT_COLOR.darkened(0.15), 2))
+	button.add_theme_stylebox_override("focus", _make_button_style(ACCENT_COLOR, ACCENT_COLOR.lightened(0.15), 2))
+	button.add_theme_stylebox_override("disabled", _make_button_style(BUTTON_DISABLED_BG_COLOR, BUTTON_DISABLED_BORDER_COLOR, 2))
+	button.add_theme_color_override("font_color", PLAY_TEXT_COLOR)
+	button.add_theme_color_override("font_hover_color", PLAY_TEXT_COLOR)
+	button.add_theme_color_override("font_pressed_color", PLAY_TEXT_COLOR)
+	button.add_theme_color_override("font_focus_color", PLAY_TEXT_COLOR)
+	button.add_theme_color_override("font_disabled_color", BUTTON_DISABLED_TEXT_COLOR)
 
 
 func _make_stat_label(color: Color) -> Label:

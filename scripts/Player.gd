@@ -34,6 +34,16 @@ const GRENADE_RADIUS: float = 100.0
 const GRENADE_COOLDOWN: float = 8.0
 const GRENADE_FLASH_TIME: float = 0.3
 const GRENADE_RING_SEGMENTS: int = 24
+## Ударная волна взрыва гранаты: расширяющееся кольцо + круг, затухание за 0.25 с.
+const GRENADE_SHOCKWAVE_TIME: float = 0.25
+const GRENADE_SHOCKWAVE_RADIUS: float = 100.0
+const GRENADE_SHOCKWAVE_SEGMENTS: int = 32
+const GRENADE_SHOCKWAVE_START_SCALE: float = 0.35
+const GRENADE_SHOCKWAVE_END_SCALE: float = 1.35
+const GRENADE_SHOCKWAVE_FILL_COLOR: Color = Color(1.0, 0.45, 0.12, 0.45)
+const GRENADE_SHOCKWAVE_RING_COLOR: Color = Color(1.0, 0.30, 0.10, 0.95)
+const GRENADE_SHOCKWAVE_RING_WIDTH: float = 8.0
+const EXPLOSION_SOUND_DB: float = -2.0
 ## Здоровье и возрождение игрока.
 ## Точка возрождения у Костра (центр лагеря в Main.tscn — (0, 0)).
 const RESPAWN_POSITION: Vector2 = Vector2(80.0, 0.0)
@@ -429,6 +439,8 @@ func throw_grenade() -> bool:
 		if enemy.global_position.distance_squared_to(center) <= radius_sq and enemy.has_method("take_damage"):
 			enemy.take_damage(GRENADE_DAMAGE)
 	_play_grenade_flash(center)
+	_play_explosion_shockwave(center)
+	SoundManager.play("explosion", EXPLOSION_SOUND_DB, 0.05)
 	return true
 
 
@@ -455,6 +467,52 @@ func _play_grenade_flash(center: Vector2) -> void:
 	var tween: Tween = ring.create_tween()
 	tween.tween_property(ring, "modulate:a", 0.0, GRENADE_FLASH_TIME)
 	tween.tween_callback(ring.queue_free)
+
+
+## Ударная волна взрыва: оранжево-красный заполненный круг (Polygon2D) и кольцо
+## (Line2D) радиусом GRENADE_SHOCKWAVE_RADIUS. Волна расширяется и гаснет за
+## GRENADE_SHOCKWAVE_TIME (0.25 с) через Tween, затем удаляется.
+func _play_explosion_shockwave(center: Vector2) -> void:
+	if get_parent() == null:
+		return
+	var wave: Node2D = Node2D.new()
+	wave.name = "GrenadeShockwave"
+
+	# Заполненный оранжево-красный круг ударной волны.
+	var circle: Polygon2D = Polygon2D.new()
+	circle.polygon = _make_shockwave_circle(GRENADE_SHOCKWAVE_RADIUS)
+	circle.color = GRENADE_SHOCKWAVE_FILL_COLOR
+	wave.add_child(circle)
+
+	# Кольцо по краю волны (Line2D, замкнутый контур).
+	var ring: Line2D = Line2D.new()
+	ring.points = _make_shockwave_circle(GRENADE_SHOCKWAVE_RADIUS)
+	ring.closed = true
+	ring.width = GRENADE_SHOCKWAVE_RING_WIDTH
+	ring.default_color = GRENADE_SHOCKWAVE_RING_COLOR
+	ring.joint_mode = Line2D.LINE_JOINT_ROUND
+	ring.begin_cap_mode = Line2D.LINE_CAP_ROUND
+	ring.end_cap_mode = Line2D.LINE_CAP_ROUND
+	ring.antialiased = true
+	wave.add_child(ring)
+
+	get_parent().add_child(wave)
+	wave.global_position = center
+	wave.scale = Vector2.ONE * GRENADE_SHOCKWAVE_START_SCALE
+	var tween: Tween = wave.create_tween()
+	tween.set_parallel(true)
+	tween.tween_property(wave, "scale", Vector2.ONE * GRENADE_SHOCKWAVE_END_SCALE, GRENADE_SHOCKWAVE_TIME)
+	tween.tween_property(wave, "modulate:a", 0.0, GRENADE_SHOCKWAVE_TIME)
+	tween.finished.connect(wave.queue_free)
+
+
+## Точки окружности радиуса radius для Polygon2D/Line2D.
+func _make_shockwave_circle(radius: float) -> PackedVector2Array:
+	var points: PackedVector2Array = PackedVector2Array()
+	for i in GRENADE_SHOCKWAVE_SEGMENTS:
+		var angle: float = TAU * float(i) / float(GRENADE_SHOCKWAVE_SEGMENTS)
+		points.append(Vector2.RIGHT.rotated(angle) * radius)
+	return points
 
 
 ## Ближайший живой враг из группы "enemies" в заданном радиусе (или null).

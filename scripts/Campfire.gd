@@ -31,6 +31,18 @@ const HALO_ENERGY: float = 1.35
 const HALO_TEXTURE_SIZE: int = 64
 ## Масштаб текстуры света: радиус ореола = HALO_TEXTURE_SIZE * scale / 2.
 const HALO_TEXTURE_SCALE: float = 4.0
+## Вытоптанная площадка лагеря под костром (рисуется программно, без .tscn).
+## z_index = -50: выше фона земли (-100), но ниже объектов базы.
+const GROUND_PATCH_Z_INDEX: int = -50
+const GROUND_PATCH_RADIUS: float = 230.0
+const GROUND_PATCH_SEGMENTS: int = 40
+## Три концентрических круга тёплого коричневого цвета с нарастающей к центру
+## непрозрачностью — дают визуально мягкий «вытоптанный» край радиусом 230 px.
+const GROUND_PATCH_RINGS: Array = [
+	{"radius": GROUND_PATCH_RADIUS, "color": Color(0.33, 0.25, 0.17, 0.28)},
+	{"radius": 185.0, "color": Color(0.37, 0.28, 0.19, 0.36)},
+	{"radius": 140.0, "color": Color(0.42, 0.32, 0.21, 0.46)},
+]
 
 ## Максимальный запас прочности костра.
 @export var max_hp: int = 500
@@ -61,6 +73,7 @@ func _ready() -> void:
 	add_to_group(CAMPFIRE_GROUP)
 	if _visual != null:
 		_base_visual_position = _visual.position
+	_build_ground_patch()
 	_build_halo()
 	# Мета-бонус HP из GameManager (campfire_hp_lvl) применяется к забегу.
 	max_hp += int(GameManager.get_modifier("campfire_hp_bonus", 0))
@@ -113,6 +126,37 @@ func _build_halo() -> void:
 	_halo.texture_scale = HALO_TEXTURE_SCALE
 	_halo.blend_mode = Light2D.BLEND_MODE_ADD
 	add_child(_halo)
+
+
+## Создаёт под костром круглую вытоптанную площадку (три концентрических Polygon2D),
+## чтобы территория базы визуально отделялась от тёмного леса вокруг.
+## Кладётся в родителя (а не в сам костёр), чтобы вспышка/затемнение костра её не красили.
+func _build_ground_patch() -> void:
+	if has_node("TrampledGround"):
+		return
+	var patch: Node2D = Node2D.new()
+	patch.name = "TrampledGround"
+	patch.z_index = GROUND_PATCH_Z_INDEX
+	for ring in GROUND_PATCH_RINGS:
+		var data: Dictionary = ring as Dictionary
+		var circle: Polygon2D = Polygon2D.new()
+		circle.polygon = _make_circle_points(float(data["radius"]))
+		circle.color = data["color"] as Color
+		patch.add_child(circle)
+	patch.position = position
+	if get_parent() != null:
+		# Родитель в _ready ещё занят настройкой детей — добавляем отложенно.
+		get_parent().add_child.call_deferred(patch)
+	else:
+		add_child(patch)
+
+
+func _make_circle_points(radius: float) -> PackedVector2Array:
+	var points: PackedVector2Array = PackedVector2Array()
+	for i in GROUND_PATCH_SEGMENTS:
+		var angle: float = TAU * float(i) / float(GROUND_PATCH_SEGMENTS)
+		points.append(Vector2.RIGHT.rotated(angle) * radius)
+	return points
 
 
 ## Применяет урон. Значения <= 0 и повторный урон после разрушения игнорируются.
