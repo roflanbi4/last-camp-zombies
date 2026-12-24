@@ -66,6 +66,20 @@ const HP_BAR_EMPTY_COLOR: Color = Color(0.9, 0.15, 0.15, 1.0)
 const DAMAGE_TEXT_COLOR: Color = Color(1.0, 0.35, 0.3)
 const DAMAGE_TEXT_OFFSET_Y: float = -26.0
 const AUTO_FIRE_SOUND_DB: float = -10.0
+## Крит-рубка: каждый N-й успешный удар добычи даёт ×2 ресурса.
+const CRIT_EVERY_HITS: int = 3
+const CRIT_MULTIPLIER: int = 2
+const CRIT_TEXT_COLOR: Color = Color(1.0, 0.95, 0.3)
+const CRIT_TEXT_OFFSET_Y: float = -30.0
+## Уведомление «Рюкзак полон!»: цвет, смещение и минимальный интервал, сек.
+const FULL_TEXT_COLOR: Color = Color(1.0, 0.9, 0.25)
+const FULL_TEXT_OFFSET_Y: float = -28.0
+const FULL_NOTIFY_COOLDOWN: float = 2.5
+## Микро-тряска камеры (Camera2D.offset): крит-рубка и взрыв гранаты.
+const CRIT_SHAKE_STRENGTH: float = 3.0
+const CRIT_SHAKE_TIME: float = 0.12
+const GRENADE_SHAKE_STRENGTH: float = 7.0
+const GRENADE_SHAKE_TIME: float = 0.3
 
 ## Компактная тень под ногами игрока (оврал, полупрозрачный, за визуалом).
 const SHADOW_COLOR: Color = Color(0, 0, 0, 0.35)
@@ -145,6 +159,15 @@ var _drone_orbit_angle: float = 0.0
 var _drone_blink_time: float = 0.0
 ## Базовая X-координата якоря рюкзака (для зеркального переноса стопки за спину).
 var _backpack_origin_x: float = 0.0
+## Счётчик успешных ударов добычи (каждый 3-й — критический).
+var _gather_hit_counter: int = 0
+## Остаток паузы перед повторным «Рюкзак полон!», сек.
+var _full_notify_cooldown_left: float = 0.0
+## Тряска камеры: оставшееся время, полная длительность и амплитуда, px.
+var _shake_time_left: float = 0.0
+var _shake_duration: float = 0.0
+var _shake_strength: float = 0.0
+var _camera: Camera2D = null
 
 @onready var _gather_area: Area2D = get_node_or_null("GatherArea") as Area2D
 @onready var _backpack_anchor: Node2D = get_node_or_null("Visuals/BackpackAnchor") as Node2D
@@ -158,6 +181,7 @@ func _ready() -> void:
 		# Обнаруживаем только узлы ресурсов (слой 3).
 		_gather_area.collision_mask = RESOURCES_LAYER_BIT
 	add_to_group(PLAYER_GROUP)
+	_camera = get_node_or_null("Camera2D") as Camera2D
 	current_hp = max_hp
 	is_dead = false
 	_gather_timer = _setup_gather_timer()
@@ -174,6 +198,10 @@ func _ready() -> void:
 
 
 func _physics_process(delta: float) -> void:
+	# Тряска камеры и кулдаун уведомления обновляются даже без движения.
+	_update_camera_shake(delta)
+	if _full_notify_cooldown_left > 0.0:
+		_full_notify_cooldown_left = maxf(_full_notify_cooldown_left - delta, 0.0)
 	if is_dead:
 		return
 	if _invulnerable_left > 0.0:
@@ -427,7 +455,11 @@ func _setup_gather_timer() -> Timer:
 
 
 func _on_gather_tick() -> void:
-	if is_dead or is_full():
+	if is_dead:
+		return
+	if is_full():
+		# Рюкзак уже полон — напоминаем (не чаще раза в FULL_NOTIFY_COOLDOWN).
+		_notify_backpack_full()
 		return
 	var node: ResourceNode = _find_nearest_mineable()
 	if node == null:
@@ -437,11 +469,52 @@ func _on_gather_tick() -> void:
 		return
 	# Бонус добычи из апгрейдов (GameManager: gather_yield_bonus).
 	extracted += int(GameManager.get_modifier("gather_yield_bonus", 0))
+	# Крит-рубка: каждый 3-й удар даёт ×2 ресурса, яркий текст и тряску камеры.
+	_gather_hit_counter += 1
+	if _gather_hit_counter % CRIT_EVERY_HITS == 0:
+		extracted *= CRIT_MULTIPLIER
+		FloatingText.spawn(get_parent(), node.global_position + Vector2(0.0, CRIT_TEXT_OFFSET_Y), "КРИТ! +%d" % extracted, CRIT_TEXT_COLOR)
+		_add_camera_shake(CRIT_SHAKE_STRENGTH, CRIT_SHAKE_TIME)
 	for _i in extracted:
 		if is_full():
 			break
 		backpack.append(node.get_resource_type())
 	_update_backpack_visuals()
+	if is_full():
+		_notify_backpack_full()
+
+
+## Жёлтое всплывающее «Рюкзак полон!» над игроком, не чаще раза в 2.5 сек.
+func _notify_backpack_full() -> void:
+	if _full_notify_cooldown_left > 0.0:
+		return
+	_full_notify_cooldown_left = FULL_NOTIFY_COOLDOWN
+	FloatingText.spawn(get_parent(), global_position + Vector2(0.0, FULL_TEXT_OFFSET_Y), "Рюкзак полон!", FULL_TEXT_COLOR)
+
+
+## Запускает микро-тряску камеры (Camera2D.offset) заданной силы и длительности.
+func _add_camera_shake(strength: float, duration: float) -> void:
+	if _camera == null or strength <= 0.0 or duration <= 0.0:
+		return
+	_shake_strength = maxf(_shake_strength, strength)
+	_shake_duration = maxf(_shake_duration, duration)
+	_shake_time_left = maxf(_shake_time_left, duration)
+
+
+## Каждый физический кадр затухающе смещает Camera2D.offset случайным вектором;
+## по окончании тряски возвращает смещение к нулю.
+func _update_camera_shake(delta: float) -> void:
+	if _camera == null or _shake_time_left <= 0.0:
+		return
+	_shake_time_left = maxf(_shake_time_left - delta, 0.0)
+	if _shake_time_left <= 0.0:
+		_camera.offset = Vector2.ZERO
+		_shake_duration = 0.0
+		_shake_strength = 0.0
+		return
+	var ratio: float = _shake_time_left / maxf(_shake_duration, 0.001)
+	var amp: float = _shake_strength * ratio
+	_camera.offset = Vector2(randf_range(-amp, amp), randf_range(-amp, amp))
 
 
 ## Находит ближайший добываемый узел среди тел внутри GatherArea.
@@ -583,6 +656,8 @@ func throw_grenade() -> bool:
 	_play_grenade_flash(center)
 	_play_explosion_shockwave(center)
 	SoundManager.play("explosion", EXPLOSION_SOUND_DB, 0.05)
+	# Тряска камеры для ощущения мощности взрыва.
+	_add_camera_shake(GRENADE_SHAKE_STRENGTH, GRENADE_SHAKE_TIME)
 	return true
 
 

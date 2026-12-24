@@ -88,6 +88,39 @@ const INDICATOR_ARROW_HALF_WIDTH: float = 6.0
 const INDICATOR_FILL_COLOR: Color = Color(1.0, 0.78, 0.22, 0.95)
 const INDICATOR_OUTLINE_COLOR: Color = Color(0.35, 0.2, 0.0, 0.9)
 const INDICATOR_OUTLINE_WIDTH: float = 1.5
+## Мини-туториал первого дня: пунктирная стрелка от игрока к цели на земле.
+const TUTORIAL_WOOD_NODE_GROUP: String = "wood_node"
+const TUTORIAL_STORAGE_GROUP: String = "storage"
+const TUTORIAL_BUILD_ZONE_GROUP: String = "build_zone"
+const TUTORIAL_MACHINEGUN_NAME: String = "machinegun"
+## Сколько дерева на складе нужно, чтобы вести игрока к зоне пулемёта.
+const TUTORIAL_WOOD_NEEDED: int = 20
+## Геометрия пунктира: длина штриха, промежуток, толщина линии и наконечник, px.
+const TUTORIAL_DASH_LENGTH: float = 10.0
+const TUTORIAL_DASH_GAP: float = 8.0
+const TUTORIAL_LINE_WIDTH: float = 3.0
+const TUTORIAL_ARROW_LENGTH: float = 16.0
+const TUTORIAL_ARROW_HALF_WIDTH: float = 8.0
+## Отступ начала линии от игрока и конца наконечника от цели, px.
+const TUTORIAL_START_OFFSET: float = 16.0
+const TUTORIAL_TARGET_GAP: float = 2.0
+## Скорость бега штрихов (px/с) и пульсации прозрачности (рад/с).
+const TUTORIAL_DASH_FLOW_SPEED: float = 46.0
+const TUTORIAL_PULSE_SPEED: float = 5.0
+const TUTORIAL_MIN_ALPHA: float = 0.45
+const TUTORIAL_MAX_ALPHA: float = 0.95
+const TUTORIAL_LINE_COLOR: Color = Color(1.0, 0.86, 0.3, 1.0)
+const TUTORIAL_OUTLINE_COLOR: Color = Color(0.35, 0.2, 0.0, 0.9)
+## Предупреждение о боссе-громиле: крупная красная плашка по центру на 3 сек.
+const WAVE_SPAWNER_GROUP: String = "wave_spawner"
+const BOSS_WARNING_TEXT: String = "⚠ ОСТОРОЖНО: ГРОМИЛА!"
+const BOSS_WARNING_FONT_SIZE: int = 40
+const BOSS_WARNING_HOLD_TIME: float = 3.0
+const BOSS_WARNING_FADE_IN: float = 0.15
+const BOSS_WARNING_FADE_OUT: float = 0.35
+const BOSS_WARNING_BG_COLOR: Color = Color(0.52, 0.05, 0.05, 0.94)
+const BOSS_WARNING_BORDER_COLOR: Color = Color(1.0, 0.25, 0.2, 1.0)
+const BOSS_WARNING_TEXT_COLOR: Color = Color(1.0, 0.92, 0.85)
 
 const MOVE_ACTIONS: Array[StringName] = [&"ui_left", &"ui_right", &"ui_up", &"ui_down"]
 
@@ -132,6 +165,17 @@ var _campfire_bound: bool = false
 var _indicator_layer: Control = null
 var _indicator_positions: Array[Vector2] = []
 var _indicator_directions: Array[Vector2] = []
+## Слой и состояние мини-туториала 1-го дня.
+var _tutorial_layer: Control = null
+var _tutorial_enabled: bool = true
+var _tutorial_has_target: bool = false
+var _tutorial_time: float = 0.0
+var _tutorial_start_screen: Vector2 = Vector2.ZERO
+var _tutorial_end_screen: Vector2 = Vector2.ZERO
+## Плашка предупреждения о боссе и привязка к WaveSpawner.
+var _boss_banner: PanelContainer = null
+var _boss_banner_tween: Tween = null
+var _wave_spawner_bound: bool = false
 
 
 func _ready() -> void:
@@ -142,7 +186,9 @@ func _ready() -> void:
 	_build_joystick()
 	_build_action_buttons()
 	_build_respawn_label()
+	_build_tutorial_layer()
 	_build_offscreen_indicator_layer()
+	_build_boss_banner()
 
 	GameManager.resources_changed.connect(_on_resources_changed)
 	GameManager.gears_changed.connect(_on_gears_changed)
@@ -157,8 +203,9 @@ func _ready() -> void:
 	_on_phase_started(DayNightManager.current_wave)
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	_try_bind_player()
+	_try_bind_wave_spawner()
 	_refresh_respawn_label()
 	# При паузе отпускаем действия джойстика, иначе персонаж поедет сам.
 	if get_tree().paused:
@@ -167,6 +214,7 @@ func _process(_delta: float) -> void:
 	_try_bind_campfire()
 	_refresh_grenade_button()
 	_refresh_offscreen_indicators()
+	_refresh_tutorial(delta)
 
 
 # --- Построение интерфейса ------------------------------------------------
@@ -404,6 +452,63 @@ func _build_offscreen_indicator_layer() -> void:
 	add_child(_indicator_layer)
 
 
+## Слой отрисовки мини-туториала 1-го дня (пунктирная стрелка на земле).
+func _build_tutorial_layer() -> void:
+	_tutorial_layer = Control.new()
+	_tutorial_layer.name = "TutorialGuide"
+	_tutorial_layer.anchor_left = 0.0
+	_tutorial_layer.anchor_top = 0.0
+	_tutorial_layer.anchor_right = 1.0
+	_tutorial_layer.anchor_bottom = 1.0
+	_tutorial_layer.offset_left = 0.0
+	_tutorial_layer.offset_top = 0.0
+	_tutorial_layer.offset_right = 0.0
+	_tutorial_layer.offset_bottom = 0.0
+	_tutorial_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_tutorial_layer.draw.connect(_draw_tutorial)
+	add_child(_tutorial_layer)
+
+
+## Крупная красная плашка предупреждения о боссе-громиле (скрыта по умолчанию).
+func _build_boss_banner() -> void:
+	_boss_banner = PanelContainer.new()
+	_boss_banner.name = "BossWarningBanner"
+	_boss_banner.anchor_left = 0.5
+	_boss_banner.anchor_top = 0.5
+	_boss_banner.anchor_right = 0.5
+	_boss_banner.anchor_bottom = 0.5
+	_boss_banner.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_boss_banner.grow_vertical = Control.GROW_DIRECTION_BOTH
+	_boss_banner.offset_left = 0.0
+	_boss_banner.offset_top = 0.0
+	_boss_banner.offset_right = 0.0
+	_boss_banner.offset_bottom = 0.0
+	_boss_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var style: StyleBoxFlat = StyleBoxFlat.new()
+	style.bg_color = BOSS_WARNING_BG_COLOR
+	style.border_color = BOSS_WARNING_BORDER_COLOR
+	style.set_border_width_all(3)
+	style.set_corner_radius_all(12)
+	style.content_margin_left = 26.0
+	style.content_margin_right = 26.0
+	style.content_margin_top = 14.0
+	style.content_margin_bottom = 14.0
+	_boss_banner.add_theme_stylebox_override("panel", style)
+	var label: Label = Label.new()
+	label.name = "Label"
+	label.text = BOSS_WARNING_TEXT
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	label.add_theme_font_size_override("font_size", BOSS_WARNING_FONT_SIZE)
+	label.add_theme_color_override("font_color", BOSS_WARNING_TEXT_COLOR)
+	label.add_theme_color_override("font_outline_color", Color(0.0, 0.0, 0.0, 0.95))
+	label.add_theme_constant_override("outline_size", 6)
+	_boss_banner.add_child(label)
+	_boss_banner.visible = false
+	_boss_banner.modulate.a = 0.0
+	add_child(_boss_banner)
+
+
 ## Каждый кадр ищет активные LootCrate / RescuableSurvivor и для тех, что вне
 ## экрана камеры, добавляет стрелку у края экрана в сторону объекта.
 func _refresh_offscreen_indicators() -> void:
@@ -475,6 +580,146 @@ func _draw_offscreen_indicators() -> void:
 		_indicator_layer.draw_colored_polygon(triangle, INDICATOR_FILL_COLOR)
 		var outline: PackedVector2Array = PackedVector2Array([tip, left, right, tip])
 		_indicator_layer.draw_polyline(outline, INDICATOR_OUTLINE_COLOR, INDICATOR_OUTLINE_WIDTH, true)
+
+
+# --- Мини-туториал 1-го дня -------------------------------------------------
+
+## Обновляет цель туториала каждый кадр. Активен только в 1-й волне, пока не
+## наступила ночь и у игрока ещё нет ни одной постройки.
+func _refresh_tutorial(delta: float) -> void:
+	if _tutorial_layer == null or not _tutorial_enabled:
+		return
+	if DayNightManager.current_wave > 1 or DayNightManager.get_phase_name() == DayNightManager.PHASE_NIGHT_NAME:
+		_disable_tutorial()
+		return
+	if _has_any_building():
+		_disable_tutorial()
+		return
+	var player: Player = get_tree().get_first_node_in_group(PLAYER_GROUP) as Player
+	if player == null or player.is_dead:
+		_tutorial_has_target = false
+		_tutorial_layer.queue_redraw()
+		return
+	var target: Node2D = _pick_tutorial_target(player)
+	if target == null:
+		_tutorial_has_target = false
+		_tutorial_layer.queue_redraw()
+		return
+	var viewport: Viewport = get_viewport()
+	if viewport == null:
+		return
+	var canvas_xform: Transform2D = viewport.get_canvas_transform()
+	_tutorial_start_screen = canvas_xform * player.global_position
+	_tutorial_end_screen = canvas_xform * target.global_position
+	_tutorial_has_target = true
+	_tutorial_time += delta
+	_tutorial_layer.queue_redraw()
+
+
+## Навсегда выключает туториал (первая постройка или наступление ночи).
+func _disable_tutorial() -> void:
+	if not _tutorial_enabled:
+		return
+	_tutorial_enabled = false
+	_tutorial_has_target = false
+	if _tutorial_layer != null:
+		_tutorial_layer.queue_redraw()
+
+
+## Построено ли уже хоть что-нибудь: зона в режиме улучшения или объект-постройка
+## (баррикада/турель/мастерская/ловушка/рабочий) в текущей сцене.
+func _has_any_building() -> bool:
+	for node in get_tree().get_nodes_in_group(TUTORIAL_BUILD_ZONE_GROUP):
+		if node is BuildZone:
+			var zone: BuildZone = node as BuildZone
+			if zone.is_upgrade_mode() or zone.get_built_instance() != null:
+				return true
+	var scene: Node = get_tree().current_scene
+	if scene != null:
+		for child in scene.get_children():
+			if child is Barricade or child is Turret or child is Workshop or child is ElectricTrap or child is Worker:
+				return true
+	return false
+
+
+## Цель туториала по текущему состоянию игрока:
+## рюкзак не пуст -> склад; на складе >= 20 дерева -> зона пулемёта; иначе -> ближайшее дерево.
+func _pick_tutorial_target(player: Player) -> Node2D:
+	if not player.backpack.is_empty():
+		return get_tree().get_first_node_in_group(TUTORIAL_STORAGE_GROUP) as Node2D
+	if GameManager.wood >= TUTORIAL_WOOD_NEEDED:
+		var build_zone: Node2D = _find_machinegun_build_zone()
+		if build_zone != null:
+			return build_zone
+	return _find_nearest_wood_node(player)
+
+
+## Зона постройки пулемёта (building_name == "machinegun") из группы "build_zone".
+func _find_machinegun_build_zone() -> Node2D:
+	for node in get_tree().get_nodes_in_group(TUTORIAL_BUILD_ZONE_GROUP):
+		if node is BuildZone and (node as BuildZone).building_name == TUTORIAL_MACHINEGUN_NAME:
+			return node as Node2D
+	return null
+
+
+## Ближайшее к игроку добываемое дерево из группы "wood_node".
+func _find_nearest_wood_node(player: Player) -> Node2D:
+	var best: Node2D = null
+	var best_dist: float = INF
+	for node in get_tree().get_nodes_in_group(TUTORIAL_WOOD_NODE_GROUP):
+		if not (node is Node2D) or node.is_queued_for_deletion():
+			continue
+		if node is ResourceNode and not (node as ResourceNode).is_mineable():
+			continue
+		var target: Node2D = node as Node2D
+		var dist: float = player.global_position.distance_squared_to(target.global_position)
+		if dist < best_dist:
+			best_dist = dist
+			best = target
+	return best
+
+
+## Рисует пульсирующую пунктирную линию со стрелкой от игрока к цели (экранные
+## координаты, полученные из мировых через canvas_transform камеры).
+func _draw_tutorial() -> void:
+	if _tutorial_layer == null or not _tutorial_enabled or not _tutorial_has_target:
+		return
+	var to_target: Vector2 = _tutorial_end_screen - _tutorial_start_screen
+	var length: float = to_target.length()
+	if length < 1.0:
+		return
+	var dir: Vector2 = to_target / length
+	var tip: Vector2 = _tutorial_end_screen - dir * TUTORIAL_TARGET_GAP
+	var base_center: Vector2 = tip - dir * TUTORIAL_ARROW_LENGTH
+	var line_start: Vector2 = _tutorial_start_screen + dir * TUTORIAL_START_OFFSET
+	var line_len: float = line_start.distance_to(base_center)
+	if line_len <= 0.0:
+		return
+	var pulse: float = 0.5 + 0.5 * sin(_tutorial_time * TUTORIAL_PULSE_SPEED)
+	var alpha: float = lerpf(TUTORIAL_MIN_ALPHA, TUTORIAL_MAX_ALPHA, pulse)
+	var line_color: Color = Color(TUTORIAL_LINE_COLOR.r, TUTORIAL_LINE_COLOR.g, TUTORIAL_LINE_COLOR.b, alpha)
+	var outline_color: Color = Color(TUTORIAL_OUTLINE_COLOR.r, TUTORIAL_OUTLINE_COLOR.g, TUTORIAL_OUTLINE_COLOR.b, alpha * 0.8)
+	# Пунктир, «бегущий» штрихами от игрока к цели.
+	var period: float = TUTORIAL_DASH_LENGTH + TUTORIAL_DASH_GAP
+	var flow: float = fposmod(_tutorial_time * TUTORIAL_DASH_FLOW_SPEED, period)
+	var distance: float = -flow
+	while distance < line_len:
+		var seg_start: float = maxf(distance, 0.0)
+		var seg_end: float = minf(distance + TUTORIAL_DASH_LENGTH, line_len)
+		if seg_end > seg_start:
+			var p1: Vector2 = line_start + dir * seg_start
+			var p2: Vector2 = line_start + dir * seg_end
+			_tutorial_layer.draw_line(p1, p2, outline_color, TUTORIAL_LINE_WIDTH + 2.0, true)
+			_tutorial_layer.draw_line(p1, p2, line_color, TUTORIAL_LINE_WIDTH, true)
+		distance += period
+	# Наконечник стрелки у цели.
+	var perp: Vector2 = dir.orthogonal()
+	var left: Vector2 = base_center + perp * TUTORIAL_ARROW_HALF_WIDTH
+	var right: Vector2 = base_center - perp * TUTORIAL_ARROW_HALF_WIDTH
+	var triangle: PackedVector2Array = PackedVector2Array([tip, left, right])
+	_tutorial_layer.draw_colored_polygon(triangle, line_color)
+	var outline: PackedVector2Array = PackedVector2Array([tip, left, right, tip])
+	_tutorial_layer.draw_polyline(outline, outline_color, 1.5, true)
 
 
 func _make_label(color: Color) -> Label:
@@ -658,6 +903,39 @@ func _try_bind_campfire() -> void:
 	if not fire.campfire_destroyed.is_connected(_on_campfire_destroyed):
 		fire.campfire_destroyed.connect(_on_campfire_destroyed)
 	_on_campfire_hp_changed(fire.current_hp, fire.max_hp)
+
+
+## Подписываемся на сигнал boss_spawned у WaveSpawner (группа "wave_spawner").
+func _try_bind_wave_spawner() -> void:
+	if _wave_spawner_bound:
+		return
+	var spawner: WaveSpawner = get_tree().get_first_node_in_group(WAVE_SPAWNER_GROUP) as WaveSpawner
+	if spawner == null:
+		return
+	_wave_spawner_bound = true
+	if not spawner.boss_spawned.is_connected(_on_boss_spawned):
+		spawner.boss_spawned.connect(_on_boss_spawned)
+
+
+## Босс-громила появился: показываем красную плашку по центру на 3 секунды.
+func _on_boss_spawned() -> void:
+	if _boss_banner == null:
+		return
+	if _boss_banner_tween != null and _boss_banner_tween.is_valid():
+		_boss_banner_tween.kill()
+	_boss_banner.visible = true
+	_boss_banner.modulate.a = 0.0
+	_boss_banner_tween = create_tween()
+	_boss_banner_tween.tween_property(_boss_banner, "modulate:a", 1.0, BOSS_WARNING_FADE_IN)
+	_boss_banner_tween.tween_interval(BOSS_WARNING_HOLD_TIME)
+	_boss_banner_tween.tween_property(_boss_banner, "modulate:a", 0.0, BOSS_WARNING_FADE_OUT)
+	_boss_banner_tween.tween_callback(_hide_boss_banner)
+
+
+## Скрывает плашку предупреждения после показа.
+func _hide_boss_banner() -> void:
+	if _boss_banner != null:
+		_boss_banner.visible = false
 
 
 ## Кнопка гранаты видна только при модуле; подпись показывает перезарядку.

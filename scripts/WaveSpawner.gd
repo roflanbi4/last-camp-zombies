@@ -9,6 +9,10 @@ extends Node2D
 ## brute каждую 5-ю ночь. На дне спавн прекращается.
 
 const CAMPFIRE_GROUP: String = "campfire"
+## Группа спавнера — по ней HUD находит источник сигнала boss_spawned.
+const WAVE_SPAWNER_GROUP: String = "wave_spawner"
+## Сигнал о спавне босса-громилы (brute): HUD показывает красную плашку.
+signal boss_spawned
 
 ## Радиус круга спавна от центра лагеря, px (за пределами экрана).
 const SPAWN_RADIUS: float = 650.0
@@ -37,6 +41,7 @@ var _wave: int = 1
 
 
 func _ready() -> void:
+	add_to_group(WAVE_SPAWNER_GROUP)
 	_spawn_timer = _setup_spawn_timer()
 	if not DayNightManager.night_started.is_connected(_on_night_started):
 		DayNightManager.night_started.connect(_on_night_started)
@@ -110,6 +115,9 @@ func _spawn_zombie(type: String) -> void:
 	_spawn_container().add_child(instance)
 	if instance is Node2D:
 		(instance as Node2D).global_position = _random_spawn_position()
+	# Босс-громила появился на поле — предупреждаем игрока (HUD показывает плашку).
+	if type == "brute":
+		boss_spawned.emit()
 
 
 ## Точка на окружности радиусом SPAWN_RADIUS вокруг центра лагеря.

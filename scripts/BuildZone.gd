@@ -59,6 +59,16 @@ const FLAT_GROUND_Z_INDEX: int = -5
 const UPGRADE_LABEL_IDLE_ALPHA: float = 0.65
 ## Прозрачность подписи, когда игрок подошёл к зоне (или здание ещё не построено).
 const UPGRADE_LABEL_ACTIVE_ALPHA: float = 1.0
+## Полоска прогресса задержки 0.65с перед списанием ресурсов (над зоной).
+const DELAY_BAR_WIDTH: float = 44.0
+const DELAY_BAR_HEIGHT: float = 6.0
+## Смещение полоски над центром зоны по Y, px (под подписью цены).
+const DELAY_BAR_OFFSET_Y: float = -30.0
+const DELAY_BAR_Z_INDEX: int = 20
+## Цвета полоски: тёмный фон, чёрная рамка и жёлто-оранжевая заливка.
+const DELAY_BAR_BG_COLOR: Color = Color(0.08, 0.09, 0.11, 0.9)
+const DELAY_BAR_BORDER_COLOR: Color = Color(0.0, 0.0, 0.0, 0.85)
+const DELAY_BAR_FILL_COLOR: Color = Color(1.0, 0.72, 0.15, 1.0)
 
 ## Общий на процесс счётчик построек по типу (ключ — building_name).
 ## Нужен, чтобы одна и та же постройка дорожала при повторных возведениях.
@@ -96,6 +106,10 @@ var _label: Label = null
 var _pad_sprite: Sprite2D = null
 ## Зона уже расширена для режима улучшения (чтобы не масштабировать повторно).
 var _zone_expanded: bool = false
+## Полоска прогресса задержки: корневой узел, заливка и флаг ночной фазы.
+var _delay_bar_root: Node2D = null
+var _delay_bar_fill: ColorRect = null
+var _is_night: bool = false
 
 
 func _ready() -> void:
@@ -107,6 +121,7 @@ func _ready() -> void:
 	_label = _find_label()
 	_pad_sprite = _find_pad_sprite()
 	_setup_label_layout()
+	_build_delay_bar()
 	_pay_timer = _setup_timer()
 	_delay_timer = _setup_delay_timer()
 	if not GameManager.resources_changed.is_connected(_on_resources_changed):
@@ -143,6 +158,64 @@ func _setup_label_layout() -> void:
 	_label.add_theme_font_size_override("font_size", LABEL_FONT_SIZE)
 	_label.add_theme_constant_override("outline_size", LABEL_OUTLINE_SIZE)
 	_label.add_theme_color_override("font_outline_color", LABEL_OUTLINE_COLOR)
+
+
+## Программно создаёт полоску прогресса задержки (тёмный фон в рамке + заливка),
+## скрытую по умолчанию. Абсолютный z = 20, чтобы рисоваться поверх персонажей.
+func _build_delay_bar() -> void:
+	if _delay_bar_root != null:
+		return
+	_delay_bar_root = Node2D.new()
+	_delay_bar_root.name = "DelayProgressBar"
+	_delay_bar_root.z_index = DELAY_BAR_Z_INDEX
+	_delay_bar_root.z_as_relative = false
+	_delay_bar_root.visible = false
+	var origin: Vector2 = Vector2(-DELAY_BAR_WIDTH * 0.5, DELAY_BAR_OFFSET_Y)
+	var border: ColorRect = ColorRect.new()
+	border.name = "Border"
+	border.color = DELAY_BAR_BORDER_COLOR
+	border.position = origin - Vector2(1.0, 1.0)
+	border.size = Vector2(DELAY_BAR_WIDTH + 2.0, DELAY_BAR_HEIGHT + 2.0)
+	border.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_delay_bar_root.add_child(border)
+	var background: ColorRect = ColorRect.new()
+	background.name = "Background"
+	background.color = DELAY_BAR_BG_COLOR
+	background.position = origin
+	background.size = Vector2(DELAY_BAR_WIDTH, DELAY_BAR_HEIGHT)
+	background.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_delay_bar_root.add_child(background)
+	_delay_bar_fill = ColorRect.new()
+	_delay_bar_fill.name = "Fill"
+	_delay_bar_fill.color = DELAY_BAR_FILL_COLOR
+	_delay_bar_fill.position = origin
+	_delay_bar_fill.size = Vector2(0.0, DELAY_BAR_HEIGHT)
+	_delay_bar_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_delay_bar_root.add_child(_delay_bar_fill)
+	add_child(_delay_bar_root)
+
+
+## Каждый кадр плавно заполняет полоску по остатку DelayTimer (0% -> 100%).
+## Как только задержка прошла (таймер остановлен) или наступила ночь — скрываем.
+func _process(_delta: float) -> void:
+	if _delay_bar_root == null:
+		return
+	var delay_running: bool = _delay_timer != null and not _delay_timer.is_stopped()
+	if not delay_running or _is_night:
+		_hide_delay_bar()
+		return
+	_delay_bar_root.visible = true
+	var progress: float = clampf(1.0 - _delay_timer.time_left / maxf(START_DELAY, 0.001), 0.0, 1.0)
+	if _delay_bar_fill != null:
+		_delay_bar_fill.size.x = DELAY_BAR_WIDTH * progress
+
+
+## Мгновенно скрывает полоску прогресса и обнуляет её заливку.
+func _hide_delay_bar() -> void:
+	if _delay_bar_root != null and _delay_bar_root.visible:
+		_delay_bar_root.visible = false
+	if _delay_bar_fill != null:
+		_delay_bar_fill.size.x = 0.0
 
 
 ## Общий счётчик построек указанного типа (для пересчёта цены).
@@ -227,6 +300,7 @@ func _on_body_exited(body: Node2D) -> void:
 		_delay_timer.stop()
 	if _pay_timer != null:
 		_pay_timer.stop()
+	_hide_delay_bar()
 
 
 ## Запускает задержку перед списанием: ресурсы начинают тратиться только после
@@ -243,6 +317,8 @@ func _start_dwell() -> void:
 
 ## Игрок простоял в зоне START_DELAY — запускаем плавное списание ресурсов.
 func _on_delay_finished() -> void:
+	# Задержка прошла — полоска больше не нужна, начинается списание ресурсов.
+	_hide_delay_bar()
 	if _is_completed or not _player_inside:
 		return
 	if _pay_timer != null and _pay_timer.is_stopped():
@@ -283,6 +359,7 @@ func _complete() -> void:
 		_delay_timer.stop()
 	if _pay_timer != null:
 		_pay_timer.stop()
+	_hide_delay_bar()
 	if _building_level <= 0:
 		# Первое возведение здания.
 		_built_instance = _spawn_building()
@@ -520,10 +597,13 @@ func _on_day_started(_wave: int) -> void:
 ## Ночью слот полностью скрыт (visible = false у рамки и текста цены),
 ## днём — виден; прозрачность подписи выставляет _apply_label_alpha().
 func _apply_phase_visibility(is_night: bool) -> void:
+	_is_night = is_night
 	if _pad_sprite != null:
 		_pad_sprite.visible = not is_night
 	if _label != null:
 		_label.visible = not is_night
+	if is_night:
+		_hide_delay_bar()
 	_apply_label_alpha()
 
 

@@ -63,6 +63,7 @@ const ATTACK_REACH_MARGIN: float = 6.0
 ## до костра (радиус 22) центры могут сблизиться только на 10 + 22 = 32 px.
 const ZOMBIE_RADIUS: float = 10.0
 ## Шанс и количество шестерёнок за убийство (brute — всегда и много).
+## Шестерёнки выпадают на землю физическим GearPickup (магнит + автосбор в DAY).
 const GEAR_CHANCE: float = 0.2
 const GEAR_AMOUNT_NORMAL: int = 1
 const GEAR_AMOUNT_BRUTE: int = 15
@@ -93,13 +94,9 @@ const HP_BAR_OFFSET_Y: float = -20.0
 const HP_BAR_BG_COLOR: Color = Color(0.0, 0.0, 0.0, 0.7)
 const HP_BAR_FULL_COLOR: Color = Color(0.25, 0.9, 0.3, 1.0)
 const HP_BAR_EMPTY_COLOR: Color = Color(0.9, 0.15, 0.15, 1.0)
-## Всплывающий текст урона (-N) и награды-шестерёнок (+N ⚙) над зомби.
+## Всплывающий текст урона (-N) над зомби.
 const DAMAGE_TEXT_COLOR: Color = Color(1.0, 0.4, 0.35)
 const DAMAGE_TEXT_OFFSET_Y: float = -24.0
-const GEAR_TEXT_COLOR: Color = Color(1.0, 0.85, 0.35)
-const GEAR_TEXT_OFFSET_Y: float = -26.0
-## Громкость звука подбора шестерёнки, дБ.
-const GEAR_SOUND_DB: float = -6.0
 ## Тень под основанием зомби (оврал, полупрозрачный, за визуалом; масштабируется по типу).
 const SHADOW_COLOR: Color = Color(0, 0, 0, 0.35)
 const SHADOW_Z_INDEX: int = -1
@@ -585,16 +582,19 @@ func _die() -> void:
 	queue_free()
 
 
-## Начисляет шестерёнки: 20% шанс за обычного зомби, 100% за brute.
+## Спавнит физические шестерёнки на земле: 20% шанс за обычного зомби,
+## 100% за brute. Шестерёнка притягивается магнитом к игроку (GearPickup).
 func _award_gears() -> void:
 	var is_brute: bool = zombie_type == "brute"
 	if not is_brute and randf() > GEAR_CHANCE:
 		return
 	var amount: int = GEAR_AMOUNT_BRUTE if is_brute else GEAR_AMOUNT_NORMAL
-	GameManager.add_resource(GameManager.RES_GEARS, amount)
-	# Всплывающий «+N ⚙» и звук подбора шестерёнки (в родителя — зомби умирает).
-	FloatingText.spawn(get_parent(), global_position + Vector2(0.0, GEAR_TEXT_OFFSET_Y), "+%d ⚙" % amount, GEAR_TEXT_COLOR)
-	SoundManager.play("gear", GEAR_SOUND_DB)
+	var parent: Node = get_parent()
+	if parent != null and is_instance_valid(parent) and parent.is_inside_tree():
+		GearPickup.spawn(parent, global_position, amount)
+	else:
+		# Подстраховка, если зомби вне дерева: начисляем сразу.
+		GameManager.add_resource(GameManager.RES_GEARS, amount)
 
 
 # --- Полоска HP -------------------------------------------------------------
