@@ -24,6 +24,9 @@ const BUILD_ZONE_GROUP: String = "build_zone"
 
 ## Интервал плавного списания ресурсов, сек.
 const PAY_INTERVAL: float = 0.1
+## Задержка перед началом списания ресурсов после входа в зону, сек.
+## Защита от случайной траты: ресурсы тратятся только после 0.65с в зоне.
+const START_DELAY: float = 0.65
 ## Множитель цены за каждый следующий уровень улучшения построенного здания.
 const UPGRADE_COST_MULTIPLIER: float = 1.6
 ## Прирост урона турели за уровень улучшения (+25%).
@@ -44,6 +47,10 @@ const LABEL_FONT_SIZE: int = 13
 const LABEL_OUTLINE_SIZE: int = 3
 ## Цвет обводки шрифта подписи (тёмная, почти чёрная).
 const LABEL_OUTLINE_COLOR: Color = Color(0.0, 0.0, 0.0, 0.9)
+## Цвет цены, когда ресурсов хватает на постройку/улучшение (зелёный).
+const LABEL_COLOR_ENOUGH: Color = Color(0.45, 1.0, 0.55)
+## Цвет цены, когда ресурсов не хватает (бледно-красный).
+const LABEL_COLOR_NOT_ENOUGH: Color = Color(1.0, 0.45, 0.45)
 ## Громкость звука завершения постройки, дБ.
 const BUILD_SOUND_DB: float = -4.0
 ## Слой плоского наземного объекта: рамка слота под персонажами (z = 0).
@@ -82,6 +89,8 @@ var _building_level: int = 0
 ## Ссылка на построенный экземпляр (для улучшения в режиме улучшения).
 var _built_instance: Node = null
 var _pay_timer: Timer = null
+## Таймер задержки 0.65с перед началом списания ресурсов.
+var _delay_timer: Timer = null
 var _label: Label = null
 ## Рамка слота постройки (спрайт build_pad), ночью полностью скрывается.
 var _pad_sprite: Sprite2D = null
@@ -99,6 +108,9 @@ func _ready() -> void:
 	_pad_sprite = _find_pad_sprite()
 	_setup_label_layout()
 	_pay_timer = _setup_timer()
+	_delay_timer = _setup_delay_timer()
+	if not GameManager.resources_changed.is_connected(_on_resources_changed):
+		GameManager.resources_changed.connect(_on_resources_changed)
 	if not body_entered.is_connected(_on_body_entered):
 		body_entered.connect(_on_body_entered)
 	if not body_exited.is_connected(_on_body_exited):
@@ -117,6 +129,10 @@ func _ready() -> void:
 func _setup_label_layout() -> void:
 	if _label == null:
 		return
+	# Подпись всегда поверх персонажей и построек (абсолютный z), чтобы
+	# персонажи не перекрывали текст цены.
+	_label.z_index = 20
+	_label.z_as_relative = false
 	# Ширину берём из самого Label (или минимально необходимой), чтобы
 	# отцентрировать текст относительно зоны по X.
 	var label_width: float = _label.size.x
@@ -196,8 +212,8 @@ func _on_body_entered(body: Node2D) -> void:
 	_player_inside = true
 	# Игрок подошёл — подпись апгрейда становится полностью яркой (1.0).
 	_apply_label_alpha()
-	if not _is_completed and _pay_timer != null:
-		_pay_timer.start()
+	if not _is_completed:
+		_start_dwell()
 
 
 func _on_body_exited(body: Node2D) -> void:
@@ -206,8 +222,31 @@ func _on_body_exited(body: Node2D) -> void:
 	_player_inside = false
 	# Игрок ушёл — подпись апгрейда снова приглушается (0.65).
 	_apply_label_alpha()
+	# Выход из зоны сбрасывает задержку и останавливает списание ресурсов.
+	if _delay_timer != null:
+		_delay_timer.stop()
 	if _pay_timer != null:
 		_pay_timer.stop()
+
+
+## Запускает задержку перед списанием: ресурсы начинают тратиться только после
+## того, как игрок простоял в зоне START_DELAY (0.65с). При выходе таймер
+## сбрасывается (_on_body_exited) — защита от случайной траты при пробеге.
+func _start_dwell() -> void:
+	if _is_completed or not _player_inside:
+		return
+	if _pay_timer != null and not _pay_timer.is_stopped():
+		return
+	if _delay_timer != null and _delay_timer.is_stopped():
+		_delay_timer.start()
+
+
+## Игрок простоял в зоне START_DELAY — запускаем плавное списание ресурсов.
+func _on_delay_finished() -> void:
+	if _is_completed or not _player_inside:
+		return
+	if _pay_timer != null and _pay_timer.is_stopped():
+		_pay_timer.start()
 
 
 ## Один тик оплаты: списывает не более 1 единицы ресурса за такт.
@@ -240,6 +279,8 @@ func _on_pay_tick() -> void:
 func _complete() -> void:
 	_is_completed = true
 	SoundManager.play("build", BUILD_SOUND_DB)
+	if _delay_timer != null:
+		_delay_timer.stop()
 	if _pay_timer != null:
 		_pay_timer.stop()
 	if _building_level <= 0:
@@ -293,8 +334,7 @@ func _enter_upgrade_mode() -> void:
 	_refresh_label()
 	# Подпись стала «апгрейдом» — приглушаем её, если игрок не в зоне.
 	_apply_label_alpha()
-	if _player_inside and _pay_timer != null:
-		_pay_timer.start()
+	_start_dwell()
 
 
 ## Расширяет область срабатывания зоны для режима улучшения (×1.35).
@@ -383,8 +423,7 @@ func _reset_progress() -> void:
 	_paid_scrap = 0
 	_refresh_label()
 	_apply_label_alpha()
-	if _player_inside and _pay_timer != null:
-		_pay_timer.start()
+	_start_dwell()
 
 
 # --- HUD-подсказка ----------------------------------------------------------
@@ -400,6 +439,16 @@ func _refresh_label() -> void:
 		# В режиме улучшения показываем целевой уровень (Ур. 2, Ур. 3...).
 		title = "%s Ур.%d" % [_display_name(building_name), _building_level + 1]
 	_label.text = _format_cost(wood_left, scrap_left, title)
+	# Цена зелёная, когда ресурсов хватает (GameManager.has_resources), и
+	# бледно-красная, когда не хватает — чтобы случайно не тратить последнее.
+	var has_enough: bool = GameManager.has_resources(wood_left, scrap_left)
+	_label.add_theme_color_override("font_color", LABEL_COLOR_ENOUGH if has_enough else LABEL_COLOR_NOT_ENOUGH)
+
+
+## Живое обновление цвета цены при изменении ресурсов (склад/рабочие/крафт).
+func _on_resources_changed(_wood: int, _scrap: int) -> void:
+	if not _is_completed:
+		_refresh_label()
 
 
 func _display_name(key: String) -> String:
@@ -508,6 +557,22 @@ func _setup_timer() -> Timer:
 	timer.autostart = false
 	if not timer.timeout.is_connected(_on_pay_tick):
 		timer.timeout.connect(_on_pay_tick)
+	return timer
+
+
+## Возвращает Timer задержки перед списанием с именем "DelayTimer"
+## (берёт существующий или создаёт). Одноразовый: 0.65с после входа в зону.
+func _setup_delay_timer() -> Timer:
+	var timer: Timer = get_node_or_null("DelayTimer") as Timer
+	if timer == null:
+		timer = Timer.new()
+		timer.name = "DelayTimer"
+		add_child(timer)
+	timer.wait_time = START_DELAY
+	timer.one_shot = true
+	timer.autostart = false
+	if not timer.timeout.is_connected(_on_delay_finished):
+		timer.timeout.connect(_on_delay_finished)
 	return timer
 
 

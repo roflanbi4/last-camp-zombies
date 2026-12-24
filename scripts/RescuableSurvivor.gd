@@ -9,6 +9,8 @@ extends Area2D
 
 ## Слой 2 = Player => битовое значение 2.
 const PLAYER_LAYER_BIT: int = 2
+## Группа для стрелок-указателей HUD (объект за пределами экрана).
+const RESCUABLE_SURVIVOR_GROUP: String = "rescuable_survivor"
 
 @export var rescue_wood_cost: int = 10
 ## Сцена рабочего (Worker.tscn), которого получит игрок.
@@ -21,6 +23,7 @@ var _rescued: bool = false
 func _ready() -> void:
 	collision_layer = 0
 	collision_mask = PLAYER_LAYER_BIT
+	add_to_group(RESCUABLE_SURVIVOR_GROUP)
 	body_entered.connect(_on_body_entered)
 	body_exited.connect(_on_body_exited)
 	GameManager.resources_changed.connect(_on_resources_changed)

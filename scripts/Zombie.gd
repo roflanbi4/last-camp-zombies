@@ -78,6 +78,13 @@ const WALK_SWAY_SPEED: float = 9.0
 const ATTACK_LUNGE_DISTANCE: float = 6.0
 const ATTACK_LUNGE_TIME: float = 0.09
 const ATTACK_LUNGE_BACK_TIME: float = 0.16
+## Кислотный сгусток spitter: время полёта (Tween), радиус и цвет Polygon2D.
+const ACID_SHOT_TIME: float = 0.2
+const ACID_SHOT_RADIUS: float = 5.0
+const ACID_SHOT_SEGMENTS: int = 10
+const ACID_SHOT_COLOR: Color = Color(0.45, 1.0, 0.3, 0.95)
+const ACID_SHOT_Z_INDEX: int = 12
+const ACID_SHOT_OFFSET: Vector2 = Vector2(0.0, -6.0)
 
 ## Компактная полоска HP над зомби (создаётся программно в _ready).
 const HP_BAR_WIDTH: float = 24.0
@@ -467,6 +474,9 @@ func _on_attack_tick() -> void:
 	var target: Variant = _attack_target
 	if not is_instance_valid(target) or not _is_valid_target(target) or not _in_attack_position(target):
 		return
+	# Плевун выпускает летящий зелёный кислотный сгусток к цели.
+	if zombie_type == "spitter":
+		_spawn_acid_shot(target)
 	if target.has_method("take_damage"):
 		target.take_damage(damage)
 	# Визуальный выпад в сторону цели (Tween по позиции спрайта, без шейдеров).
@@ -705,6 +715,38 @@ func _play_attack_lunge(target: Variant) -> void:
 	_lunge_tween = create_tween()
 	_lunge_tween.tween_property(_sprite, "position", lunge_pos, ATTACK_LUNGE_TIME)
 	_lunge_tween.tween_property(_sprite, "position", _sprite_base_position, ATTACK_LUNGE_BACK_TIME)
+
+
+## Кислотный сгусток spitter: зелёный Polygon2D летит от зомби к цели за
+## ACID_SHOT_TIME (0.2с) через Tween и удаляется по завершении.
+func _spawn_acid_shot(target: Variant) -> void:
+	if not is_inside_tree() or get_parent() == null:
+		return
+	if not is_instance_valid(target) or not (target is Node2D):
+		return
+	var target_node: Node2D = target as Node2D
+	var blob: Polygon2D = Polygon2D.new()
+	blob.name = "AcidShot"
+	blob.polygon = _make_acid_blob()
+	blob.color = ACID_SHOT_COLOR
+	blob.z_index = ACID_SHOT_Z_INDEX
+	blob.z_as_relative = false
+	get_parent().add_child(blob)
+	blob.global_position = global_position + ACID_SHOT_OFFSET
+	var end_pos: Vector2 = target_node.global_position
+	var tween: Tween = blob.create_tween()
+	tween.tween_property(blob, "global_position", end_pos, ACID_SHOT_TIME)
+	tween.tween_callback(blob.queue_free)
+
+
+## Точки окружности-сгустка с лёгкой органичной неровностью края.
+func _make_acid_blob() -> PackedVector2Array:
+	var points: PackedVector2Array = PackedVector2Array()
+	for i in ACID_SHOT_SEGMENTS:
+		var angle: float = TAU * float(i) / float(ACID_SHOT_SEGMENTS)
+		var radius: float = ACID_SHOT_RADIUS * (1.0 + 0.15 * sin(angle * 3.0))
+		points.append(Vector2.RIGHT.rotated(angle) * radius)
+	return points
 
 
 func _announce_hp() -> void:

@@ -13,6 +13,15 @@ extends Area2D
 const PLAYER_LAYER_BIT: int = 2
 const ENEMIES_GROUP: String = "enemies"
 const OPEN_TIME: float = 1.5
+## Группа для стрелок-указателей HUD (объект за пределами экрана).
+const LOOT_CRATE_GROUP: String = "loot_crate"
+## Полоска прогресса вскрытия над ящиком (создаётся программно в _ready).
+const PROGRESS_WIDTH: float = 26.0
+const PROGRESS_HEIGHT: float = 4.0
+const PROGRESS_OFFSET_Y: float = -18.0
+const PROGRESS_Z_INDEX: int = 20
+const PROGRESS_BG_COLOR: Color = Color(0.0, 0.0, 0.0, 0.75)
+const PROGRESS_FILL_COLOR: Color = Color(1.0, 0.85, 0.3, 1.0)
 const SAFE_RADIUS: float = 120.0
 ## Как часто перепроверяем зону, пока игрок стоит рядом (сек).
 const RECHECK_INTERVAL: float = 0.25
@@ -30,15 +39,64 @@ var _opening: bool = false
 var _opened: bool = false
 var _check_timer: Timer = null
 var _open_timer: Timer = null
+## Корень полоски прогресса вскрытия и её цветная заливка.
+var _progress_root: Node2D = null
+var _progress_fill: ColorRect = null
 
 
 func _ready() -> void:
 	collision_layer = 0
 	collision_mask = PLAYER_LAYER_BIT
+	add_to_group(LOOT_CRATE_GROUP)
 	_check_timer = _make_timer("CheckTimer", RECHECK_INTERVAL, false, _on_check_tick)
 	_open_timer = _make_timer("OpenTimer", OPEN_TIME, true, _on_open_finished)
 	body_entered.connect(_on_body_entered)
 	body_exited.connect(_on_body_exited)
+	_build_open_progress()
+
+
+## Полоска прогресса вскрытия заполняется по мере работы OpenTimer (1.5с),
+## пока охрана убита и игрок стоит рядом; при отмене/уходе скрывается.
+func _process(_delta: float) -> void:
+	if _progress_root == null or _progress_fill == null:
+		return
+	if _opening and _open_timer != null:
+		var ratio: float = 1.0 - clampf(_open_timer.time_left / OPEN_TIME, 0.0, 1.0)
+		_progress_fill.size = Vector2(PROGRESS_WIDTH * ratio, PROGRESS_HEIGHT)
+		if not _progress_root.visible:
+			_progress_root.visible = true
+	elif _progress_root.visible:
+		_progress_root.visible = false
+		_progress_fill.size = Vector2(0.0, PROGRESS_HEIGHT)
+
+
+## Создаёт компактную полоску прогресса над ящиком (фон + заливка, ColorRect),
+## как у полосок HP зомби/игрока. Изначально скрыта.
+func _build_open_progress() -> void:
+	if _progress_root != null:
+		return
+	_progress_root = Node2D.new()
+	_progress_root.name = "OpenProgress"
+	_progress_root.position = Vector2(0.0, PROGRESS_OFFSET_Y)
+	_progress_root.z_index = PROGRESS_Z_INDEX
+	_progress_root.z_as_relative = false
+	_progress_root.visible = false
+	var origin: Vector2 = Vector2(-PROGRESS_WIDTH * 0.5, -PROGRESS_HEIGHT * 0.5)
+	var bg: ColorRect = ColorRect.new()
+	bg.name = "Background"
+	bg.color = PROGRESS_BG_COLOR
+	bg.position = origin
+	bg.size = Vector2(PROGRESS_WIDTH, PROGRESS_HEIGHT)
+	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_progress_root.add_child(bg)
+	_progress_fill = ColorRect.new()
+	_progress_fill.name = "Fill"
+	_progress_fill.color = PROGRESS_FILL_COLOR
+	_progress_fill.position = origin
+	_progress_fill.size = Vector2(0.0, PROGRESS_HEIGHT)
+	_progress_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_progress_root.add_child(_progress_fill)
+	add_child(_progress_root)
 
 
 func _on_body_entered(body: Node2D) -> void:

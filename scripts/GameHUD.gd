@@ -70,6 +70,24 @@ const HP_BAR_BG_COLOR: Color = Color(0.08, 0.09, 0.11, 0.95)
 const HP_BAR_BORDER_COLOR: Color = Color(0.0, 0.0, 0.0, 0.9)
 const HP_BAR_FILL_COLOR: Color = Color(1.0, 0.52, 0.12, 1.0)
 const HP_BAR_FILL_BORDER_COLOR: Color = Color(0.45, 0.18, 0.03, 1.0)
+## Компактная кнопка досрочного старта волны (видна только в фазе DAY).
+const START_WAVE_BUTTON_TEXT: String = "⚡ Начать волну"
+const START_WAVE_BUTTON_SIZE: Vector2 = Vector2(132.0, 26.0)
+const START_WAVE_BUTTON_FONT_SIZE: int = 12
+const START_WAVE_BUTTON_MARGIN_H: float = 8.0
+const START_WAVE_BUTTON_MARGIN_V: float = 3.0
+## Награда шестерёнками за досрочный старт волны (вызов skip_to_night из DAY).
+const EARLY_WAVE_GEAR_REWARD: int = 2
+## Группы дневных событий (LootCrate / RescuableSurvivor) для стрелок-указателей.
+const LOOT_CRATE_GROUP: String = "loot_crate"
+const RESCUABLE_SURVIVOR_GROUP: String = "rescuable_survivor"
+## Стрелки-указатели на объекты за пределами экрана (рисуются на Control-слое).
+const INDICATOR_EDGE_MARGIN: float = 28.0
+const INDICATOR_ARROW_LENGTH: float = 14.0
+const INDICATOR_ARROW_HALF_WIDTH: float = 6.0
+const INDICATOR_FILL_COLOR: Color = Color(1.0, 0.78, 0.22, 0.95)
+const INDICATOR_OUTLINE_COLOR: Color = Color(0.35, 0.2, 0.0, 0.9)
+const INDICATOR_OUTLINE_WIDTH: float = 1.5
 
 const MOVE_ACTIONS: Array[StringName] = [&"ui_left", &"ui_right", &"ui_up", &"ui_down"]
 
@@ -98,6 +116,7 @@ var _timer_label: Label = null
 var _hp_bar: ProgressBar = null
 var _grenade_button: Button = null
 var _ad_button: Button = null
+var _start_wave_button: Button = null
 var _respawn_label: Label = null
 ## Полоса прогресса перезарядки гранаты внутри кнопки.
 var _grenade_progress: ProgressBar = null
@@ -109,6 +128,10 @@ var _grenade_ready_visual: bool = false
 var _bound_player: Player = null
 
 var _campfire_bound: bool = false
+## Слой отрисовки стрелок-указателей и текущие позиции/направления стрелок.
+var _indicator_layer: Control = null
+var _indicator_positions: Array[Vector2] = []
+var _indicator_directions: Array[Vector2] = []
 
 
 func _ready() -> void:
@@ -119,6 +142,7 @@ func _ready() -> void:
 	_build_joystick()
 	_build_action_buttons()
 	_build_respawn_label()
+	_build_offscreen_indicator_layer()
 
 	GameManager.resources_changed.connect(_on_resources_changed)
 	GameManager.gears_changed.connect(_on_gears_changed)
@@ -142,6 +166,7 @@ func _process(_delta: float) -> void:
 		return
 	_try_bind_campfire()
 	_refresh_grenade_button()
+	_refresh_offscreen_indicators()
 
 
 # --- Построение интерфейса ------------------------------------------------
@@ -187,6 +212,15 @@ func _build_top_bar() -> void:
 	_timer_label = _make_label(TEXT_COLOR)
 	bar.add_child(_phase_label)
 	bar.add_child(_timer_label)
+
+	_start_wave_button = _make_button(START_WAVE_BUTTON_TEXT)
+	_start_wave_button.custom_minimum_size = START_WAVE_BUTTON_SIZE
+	_start_wave_button.add_theme_font_size_override("font_size", START_WAVE_BUTTON_FONT_SIZE)
+	_start_wave_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_start_wave_button.visible = false
+	_apply_hud_button_style(_start_wave_button, START_WAVE_BUTTON_MARGIN_H, START_WAVE_BUTTON_MARGIN_V)
+	_start_wave_button.pressed.connect(_on_start_wave_pressed)
+	bar.add_child(_start_wave_button)
 
 	bar.add_child(_make_spacer())
 
@@ -350,6 +384,97 @@ func _build_respawn_label() -> void:
 	_respawn_label.add_theme_constant_override("outline_size", RESPAWN_OUTLINE_SIZE)
 	_respawn_label.visible = false
 	add_child(_respawn_label)
+
+
+## Слой отрисовки стрелок-указателей на дневные события за пределами экрана.
+## Control растянут на весь экран, мышь не перехватывает, рисует через сигнал draw.
+func _build_offscreen_indicator_layer() -> void:
+	_indicator_layer = Control.new()
+	_indicator_layer.name = "OffscreenIndicators"
+	_indicator_layer.anchor_left = 0.0
+	_indicator_layer.anchor_top = 0.0
+	_indicator_layer.anchor_right = 1.0
+	_indicator_layer.anchor_bottom = 1.0
+	_indicator_layer.offset_left = 0.0
+	_indicator_layer.offset_top = 0.0
+	_indicator_layer.offset_right = 0.0
+	_indicator_layer.offset_bottom = 0.0
+	_indicator_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_indicator_layer.draw.connect(_draw_offscreen_indicators)
+	add_child(_indicator_layer)
+
+
+## Каждый кадр ищет активные LootCrate / RescuableSurvivor и для тех, что вне
+## экрана камеры, добавляет стрелку у края экрана в сторону объекта.
+func _refresh_offscreen_indicators() -> void:
+	if _indicator_layer == null:
+		return
+	_indicator_positions.clear()
+	_indicator_directions.clear()
+	var viewport: Viewport = get_viewport()
+	if viewport == null:
+		return
+	var canvas_xform: Transform2D = viewport.get_canvas_transform()
+	var view_size: Vector2 = viewport.get_visible_rect().size
+	if view_size.x <= 0.0 or view_size.y <= 0.0:
+		return
+	_collect_offscreen(LOOT_CRATE_GROUP, canvas_xform, view_size)
+	_collect_offscreen(RESCUABLE_SURVIVOR_GROUP, canvas_xform, view_size)
+	_indicator_layer.queue_redraw()
+
+
+## Собирает объекты группы, находящиеся за пределами экрана, и считает для них
+## точку у края экрана и направление стрелки.
+func _collect_offscreen(group: String, canvas_xform: Transform2D, view_size: Vector2) -> void:
+	for node in get_tree().get_nodes_in_group(group):
+		if not node is Node2D:
+			continue
+		if node.is_queued_for_deletion():
+			continue
+		var world_pos: Vector2 = (node as Node2D).global_position
+		var screen_pos: Vector2 = canvas_xform * world_pos
+		if _is_on_screen(screen_pos, view_size):
+			continue
+		var center: Vector2 = view_size * 0.5
+		var to_target: Vector2 = screen_pos - center
+		if to_target.length_squared() < 0.0001:
+			continue
+		var dir: Vector2 = to_target.normalized()
+		_indicator_positions.append(_edge_point(center, dir, view_size))
+		_indicator_directions.append(dir)
+
+
+func _is_on_screen(screen_pos: Vector2, view_size: Vector2) -> bool:
+	return screen_pos.x >= 0.0 and screen_pos.x <= view_size.x and screen_pos.y >= 0.0 and screen_pos.y <= view_size.y
+
+
+## Точка на вписанном в экран прямоугольнике (с отступом) по направлению dir от центра.
+func _edge_point(center: Vector2, dir: Vector2, view_size: Vector2) -> Vector2:
+	var half: Vector2 = view_size * 0.5 - Vector2(INDICATOR_EDGE_MARGIN, INDICATOR_EDGE_MARGIN)
+	half.x = maxf(half.x, 1.0)
+	half.y = maxf(half.y, 1.0)
+	var t_x: float = half.x / maxf(absf(dir.x), 0.0001)
+	var t_y: float = half.y / maxf(absf(dir.y), 0.0001)
+	var t: float = minf(t_x, t_y)
+	return center + dir * t
+
+
+## Рисует компактные оранжево-жёлтые треугольные стрелки в точках у края экрана.
+func _draw_offscreen_indicators() -> void:
+	if _indicator_layer == null:
+		return
+	for i in _indicator_positions.size():
+		var pos: Vector2 = _indicator_positions[i]
+		var dir: Vector2 = _indicator_directions[i]
+		var perp: Vector2 = dir.orthogonal()
+		var tip: Vector2 = pos + dir * INDICATOR_ARROW_LENGTH
+		var base_center: Vector2 = pos - dir * (INDICATOR_ARROW_LENGTH * 0.35)
+		var left: Vector2 = base_center + perp * INDICATOR_ARROW_HALF_WIDTH
+		var right: Vector2 = base_center - perp * INDICATOR_ARROW_HALF_WIDTH
+		var triangle: PackedVector2Array = PackedVector2Array([tip, left, right])
+		_indicator_layer.draw_colored_polygon(triangle, INDICATOR_FILL_COLOR)
+		var outline: PackedVector2Array = PackedVector2Array([tip, left, right, tip])
+		_indicator_layer.draw_polyline(outline, INDICATOR_OUTLINE_COLOR, INDICATOR_OUTLINE_WIDTH, true)
 
 
 func _make_label(color: Color) -> Label:
@@ -585,6 +710,9 @@ func _on_time_updated(time_left: float, phase: String) -> void:
 
 func _on_phase_started(_wave: int) -> void:
 	var phase_name: String = DayNightManager.get_phase_name()
+	# Кнопка досрочного старта видна только днём (DAY) и исчезает в DUSK/NIGHT.
+	if _start_wave_button != null:
+		_start_wave_button.visible = phase_name == DayNightManager.PHASE_DAY_NAME
 	match phase_name:
 		"DAY":
 			phase_name = "ДЕНЬ"
@@ -618,6 +746,14 @@ func _on_grenade_pressed() -> void:
 	var player: Player = get_tree().get_first_node_in_group(PLAYER_GROUP) as Player
 	if player != null:
 		player.throw_grenade()
+
+
+func _on_start_wave_pressed() -> void:
+	if DayNightManager.get_phase_name() != DayNightManager.PHASE_DAY_NAME:
+		return
+	# skip_to_night() вернёт true только при досрочном старте из фазы DAY.
+	if DayNightManager.skip_to_night():
+		GameManager.add_resource(GameManager.RES_GEARS, EARLY_WAVE_GEAR_REWARD)
 
 
 func _on_ad_pressed() -> void:

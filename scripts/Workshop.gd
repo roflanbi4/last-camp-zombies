@@ -8,10 +8,13 @@ extends Node2D
 ## Работает по Timer (без _process и без шейдеров — щадящий режим для веба).
 
 const BARRICADE_GROUP: String = "barricade"
+const CAMPFIRE_GROUP: String = "campfire"
 ## Интервал ремонта, сек.
 const REPAIR_INTERVAL: float = 2.0
-## Сколько HP восстанавливает один тик ремонта.
+## Сколько HP восстанавливает один тик ремонта (баррикады).
 const REPAIR_AMOUNT: int = 15
+## Сколько HP восстанавливает костру один тик ремонта в фазе DAY.
+const CAMPFIRE_HEAL_AMOUNT: int = 10
 
 ## Множитель ремонта от уровней улучшения здания (по умолчанию 1.0).
 var repair_multiplier: float = 1.0
@@ -72,7 +75,8 @@ func _stop_repair() -> void:
 		_repair_timer.stop()
 
 
-## Один тик ремонта: лечим все повреждённые баррикады в группе.
+## Один тик ремонта: лечим все повреждённые баррикады в группе и, в фазе DAY,
+## подлечиваем повреждённый Костёр (не выше максимума).
 func _on_repair_tick() -> void:
 	for node in get_tree().get_nodes_in_group(BARRICADE_GROUP):
 		if not node.has_method("heal"):
@@ -80,6 +84,29 @@ func _on_repair_tick() -> void:
 		if node.has_method("is_damaged") and not node.is_damaged():
 			continue
 		node.heal(maxi(roundi(float(REPAIR_AMOUNT) * repair_multiplier), 1))
+	_heal_campfire()
+
+
+## Днём мастерская подлечивает и Костёр: campfire.heal(10) каждый тик ремонта
+## (раз в REPAIR_INTERVAL = 2.0с), только если его HP меньше максимума.
+func _heal_campfire() -> void:
+	if DayNightManager.get_phase_name() != DayNightManager.PHASE_DAY_NAME:
+		return
+	var campfire: Node = get_tree().get_first_node_in_group(CAMPFIRE_GROUP)
+	if campfire == null or not campfire.has_method("heal"):
+		return
+	if not _is_campfire_damaged(campfire):
+		return
+	campfire.heal(CAMPFIRE_HEAL_AMOUNT)
+
+
+## true, если Костёр жив и его HP меньше максимума (есть что лечить).
+func _is_campfire_damaged(campfire: Node) -> bool:
+	if campfire.has_method("is_destroyed") and campfire.is_destroyed():
+		return false
+	if campfire.has_method("get_hp") and campfire.has_method("get_max_hp"):
+		return int(campfire.get_hp()) < int(campfire.get_max_hp())
+	return true
 
 
 ## Возвращает Timer ремонта с именем "RepairTimer" (берёт существующий или создаёт).

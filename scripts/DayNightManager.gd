@@ -75,10 +75,14 @@ func reset_cycle() -> void:
 
 
 ## Пропускает текущую фазу и сразу начинает ночь текущей волны (для отладки/скипа).
-func skip_to_night() -> void:
+## Возвращает true, если переход состоялся из фазы DAY (досрочный старт волны),
+## false — если ночь уже идёт или старт был из DUSK.
+func skip_to_night() -> bool:
 	if current_phase == Phase.NIGHT:
-		return
+		return false
+	var was_day: bool = current_phase == Phase.DAY
 	_enter_phase(Phase.NIGHT)
+	return was_day
 
 
 ## Строковое имя текущей фазы ("DAY" / "DUSK" / "NIGHT").

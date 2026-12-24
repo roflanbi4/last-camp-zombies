@@ -42,6 +42,9 @@ const ZONE_RING_SEGMENTS: int = 32
 
 ## Слой плоского наземного объекта: под персонажами (z = 0), но над землёй (z = -100).
 const FLAT_GROUND_Z_INDEX: int = -5
+## Масштаб спрайта самой катушки: компактная ловушка под ногами героя.
+## Широкий голубой круг радиуса действия (attack_range = 75.0) не меняется.
+const COIL_SPRITE_SCALE: Vector2 = Vector2(0.65, 0.65)
 ## Радиус действия ловушки (замедление + цепная молния), px.
 ## Радиус дочернего CollisionShape2D синхронизируется с этим значением в _ready().
 @export var attack_range: float = 75.0
@@ -63,6 +66,7 @@ func _ready() -> void:
 	collision_mask = ENEMIES_LAYER_BIT
 	# Плоский наземный объект: персонажи ходят поверх ловушки.
 	z_index = FLAT_GROUND_Z_INDEX
+	_apply_coil_scale()
 	if not body_entered.is_connected(_on_body_entered):
 		body_entered.connect(_on_body_entered)
 	if not body_exited.is_connected(_on_body_exited):
@@ -71,6 +75,14 @@ func _ready() -> void:
 	_chain_timer = _setup_timer("ChainTimer", CHAIN_INTERVAL, _on_chain_tick)
 	_slow_timer = _setup_timer("SlowTimer", SLOW_REFRESH_TIME, _on_slow_tick)
 	_build_range_visuals()
+
+
+## Уменьшает спрайт самой катушки (COIL_SPRITE_SCALE = 0.65), не меняя
+## широкий голубой круг радиуса действия (attack_range = 75.0).
+func _apply_coil_scale() -> void:
+	var sprite: Sprite2D = get_node_or_null("Sprite2D") as Sprite2D
+	if sprite != null:
+		sprite.scale = COIL_SPRITE_SCALE
 
 
 ## Приводит радиус CollisionShape2D к attack_range: копия формы создаётся,
