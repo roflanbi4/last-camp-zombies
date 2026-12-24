@@ -13,9 +13,10 @@ extends StaticBody2D
 const WORLD_LAYER_BIT: int = 1
 const CAMPFIRE_GROUP: String = "campfire"
 
-## Параметры визуального отклика на урон.
-const HIT_FLASH_COLOR: Color = Color(1.0, 0.45, 0.35)
-const HIT_FLASH_TIME: float = 0.12
+## Параметры визуального отклика на урон: короткая ярко-белая вспышка
+## (как у зомби, 0.08 с через Tween) + лёгкая тряска визуала.
+const HIT_FLASH_COLOR: Color = Color(2.2, 2.2, 2.2)
+const HIT_FLASH_TIME: float = 0.08
 const SHAKE_OFFSET: float = 3.0
 const SHAKE_STEP_TIME: float = 0.05
 const DESTROY_FADE_COLOR: Color = Color(0.35, 0.30, 0.30, 0.8)
@@ -307,7 +308,7 @@ func revive(ratio: float) -> void:
 	hp_changed.emit(current_hp, max_hp)
 
 
-## Мигание и лёгкая тряска визуала при ударе (Tween, без шейдеров).
+## Ярко-белая вспышка (0.08 с) и лёгкая тряска визуала при ударе (Tween, без шейдеров).
 func _play_hit_feedback() -> void:
 	if not is_inside_tree():
 		return
@@ -333,6 +334,9 @@ func _destroy() -> void:
 	campfire_destroyed.emit()
 	if not is_inside_tree():
 		return
+	# Гасим вспышку урона, чтобы её Tween не спорил с затемнением разрушения.
+	if _hit_tween != null and _hit_tween.is_valid():
+		_hit_tween.kill()
 	if _sparks != null and is_instance_valid(_sparks):
 		_sparks.emitting = false
 	# Мягкое затемнение как фидбек разрушения.

@@ -43,10 +43,17 @@ const BUTTON_PRESSED_BG_COLOR: Color = Color(0.08, 0.09, 0.12, 0.98)
 const BUTTON_DISABLED_BG_COLOR: Color = Color(0.14, 0.14, 0.16, 0.85)
 const BUTTON_DISABLED_BORDER_COLOR: Color = Color(0.35, 0.36, 0.40, 1.0)
 const BUTTON_TEXT_COLOR: Color = Color(1.0, 0.92, 0.78)
-## Мини-иконки ресурсов рядом со счётчиками.
-const ICON_SIZE: float = 24.0
+## Мини-иконки ресурсов рядом со счётчиками (фиксированный квадрат 20x20).
+const ICON_SIZE: float = 20.0
 const WOOD_ICON: Texture2D = preload("res://assets/sprites/wood_icon.png")
 const SCRAP_ICON: Texture2D = preload("res://assets/sprites/scrap_icon.png")
+const GEAR_ICON: Texture2D = preload("res://assets/sprites/gear_icon.png")
+## Компактная кнопка рекламы: меньше стандартной, с собственными отступами.
+const AD_BUTTON_TEXT: String = "▶ Сброс припасов (Реклама)"
+const AD_BUTTON_SIZE: Vector2 = Vector2(196.0, 48.0)
+const AD_BUTTON_FONT_SIZE: int = 15
+const AD_BUTTON_MARGIN_H: float = 10.0
+const AD_BUTTON_MARGIN_V: float = 5.0
 ## Полоса здоровья Костра: ярко-оранжевая заливка с тёмной окантовкой.
 const HP_BAR_BG_COLOR: Color = Color(0.08, 0.09, 0.11, 0.95)
 const HP_BAR_BORDER_COLOR: Color = Color(0.0, 0.0, 0.0, 0.9)
@@ -155,7 +162,7 @@ func _build_top_bar() -> void:
 	_gears_label = _make_label(GEARS_TEXT_COLOR)
 	bar.add_child(_make_resource_group(WOOD_ICON, _wood_label))
 	bar.add_child(_make_resource_group(SCRAP_ICON, _scrap_label))
-	bar.add_child(_gears_label)
+	bar.add_child(_make_resource_group(GEAR_ICON, _gears_label))
 
 	bar.add_child(_make_spacer())
 
@@ -253,7 +260,10 @@ func _build_action_buttons() -> void:
 	_grenade_button.pressed.connect(_on_grenade_pressed)
 	box.add_child(_grenade_button)
 
-	_ad_button = _make_button("Сброс припасов (Реклама)")
+	_ad_button = _make_button(AD_BUTTON_TEXT)
+	_ad_button.custom_minimum_size = AD_BUTTON_SIZE
+	_ad_button.add_theme_font_size_override("font_size", AD_BUTTON_FONT_SIZE)
+	_apply_hud_button_style(_ad_button, AD_BUTTON_MARGIN_H, AD_BUTTON_MARGIN_V)
 	_ad_button.pressed.connect(_on_ad_pressed)
 	box.add_child(_ad_button)
 
@@ -312,12 +322,13 @@ func _make_button(text: String) -> Button:
 
 
 ## Контрастная кнопка HUD: тёмно-графитовый фон, оранжевая рамка 2 px, скругление 8 px.
-func _apply_hud_button_style(button: Button) -> void:
-	button.add_theme_stylebox_override("normal", _make_hud_button_style(BUTTON_BG_COLOR, ACCENT_COLOR))
-	button.add_theme_stylebox_override("hover", _make_hud_button_style(BUTTON_HOVER_BG_COLOR, ACCENT_COLOR.lightened(0.25)))
-	button.add_theme_stylebox_override("pressed", _make_hud_button_style(BUTTON_PRESSED_BG_COLOR, ACCENT_COLOR.darkened(0.15)))
-	button.add_theme_stylebox_override("focus", _make_hud_button_style(BUTTON_BG_COLOR, ACCENT_COLOR))
-	button.add_theme_stylebox_override("disabled", _make_hud_button_style(BUTTON_DISABLED_BG_COLOR, BUTTON_DISABLED_BORDER_COLOR))
+## margin_h / margin_v — внутренние отступы (для компактных кнопок вроде рекламной).
+func _apply_hud_button_style(button: Button, margin_h: float = 16.0, margin_v: float = 8.0) -> void:
+	button.add_theme_stylebox_override("normal", _make_hud_button_style(BUTTON_BG_COLOR, ACCENT_COLOR, margin_h, margin_v))
+	button.add_theme_stylebox_override("hover", _make_hud_button_style(BUTTON_HOVER_BG_COLOR, ACCENT_COLOR.lightened(0.25), margin_h, margin_v))
+	button.add_theme_stylebox_override("pressed", _make_hud_button_style(BUTTON_PRESSED_BG_COLOR, ACCENT_COLOR.darkened(0.15), margin_h, margin_v))
+	button.add_theme_stylebox_override("focus", _make_hud_button_style(BUTTON_BG_COLOR, ACCENT_COLOR, margin_h, margin_v))
+	button.add_theme_stylebox_override("disabled", _make_hud_button_style(BUTTON_DISABLED_BG_COLOR, BUTTON_DISABLED_BORDER_COLOR, margin_h, margin_v))
 	button.add_theme_color_override("font_color", BUTTON_TEXT_COLOR)
 	button.add_theme_color_override("font_hover_color", Color(1.0, 0.98, 0.92))
 	button.add_theme_color_override("font_pressed_color", Color(1.0, 0.85, 0.65))
@@ -325,16 +336,16 @@ func _apply_hud_button_style(button: Button) -> void:
 	button.add_theme_color_override("font_disabled_color", Color(0.55, 0.56, 0.60))
 
 
-func _make_hud_button_style(bg: Color, border: Color) -> StyleBoxFlat:
+func _make_hud_button_style(bg: Color, border: Color, margin_h: float = 16.0, margin_v: float = 8.0) -> StyleBoxFlat:
 	var style: StyleBoxFlat = StyleBoxFlat.new()
 	style.bg_color = bg
 	style.border_color = border
 	style.set_border_width_all(2)
 	style.set_corner_radius_all(8)
-	style.content_margin_left = 16.0
-	style.content_margin_right = 16.0
-	style.content_margin_top = 8.0
-	style.content_margin_bottom = 8.0
+	style.content_margin_left = margin_h
+	style.content_margin_right = margin_h
+	style.content_margin_top = margin_v
+	style.content_margin_bottom = margin_v
 	return style
 
 

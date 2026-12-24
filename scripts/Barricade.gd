@@ -13,9 +13,10 @@ extends StaticBody2D
 const WORLD_LAYER_BIT: int = 1
 const BARRICADE_GROUP: String = "barricade"
 
-## Параметры визуального отклика на урон.
-const HIT_FLASH_COLOR: Color = Color(1.0, 0.5, 0.4)
-const HIT_FLASH_TIME: float = 0.12
+## Параметры визуального отклика на урон: короткая ярко-белая вспышка
+## (как у зомби, 0.08 с через Tween) + лёгкая тряска визуала.
+const HIT_FLASH_COLOR: Color = Color(2.2, 2.2, 2.2)
+const HIT_FLASH_TIME: float = 0.08
 const SHAKE_OFFSET: float = 2.5
 const SHAKE_STEP_TIME: float = 0.05
 
@@ -114,7 +115,7 @@ func is_destroyed() -> bool:
 	return _is_destroyed
 
 
-## Мигание и лёгкая тряска визуала при ударе (Tween, без шейдеров).
+## Ярко-белая вспышка (0.08 с) и лёгкая тряска визуала при ударе (Tween, без шейдеров).
 func _play_hit_feedback() -> void:
 	if not is_inside_tree():
 		return

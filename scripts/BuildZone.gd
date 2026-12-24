@@ -46,6 +46,11 @@ const LABEL_OUTLINE_SIZE: int = 3
 const LABEL_OUTLINE_COLOR: Color = Color(0.0, 0.0, 0.0, 0.9)
 ## Громкость звука завершения постройки, дБ.
 const BUILD_SOUND_DB: float = -4.0
+## Ночное приглушение слота: рамка build_pad и текст цены почти не видны,
+## чтобы не перекрывать зомби и всплывающие цифры урона во время обороны.
+const NIGHT_ALPHA: float = 0.15
+## Длительность плавного перехода прозрачности при смене фазы, сек.
+const NIGHT_FADE_TIME: float = 0.35
 
 ## Общий на процесс счётчик построек по типу (ключ — building_name).
 ## Нужен, чтобы одна и та же постройка дорожала при повторных возведениях.
@@ -77,6 +82,10 @@ var _building_level: int = 0
 var _built_instance: Node = null
 var _pay_timer: Timer = null
 var _label: Label = null
+## Рамка слота постройки (спрайт build_pad), приглушается ночью.
+var _pad_sprite: Sprite2D = null
+## Активный Tween ночного приглушения/возврата прозрачности.
+var _fade_tween: Tween = null
 ## Зона уже расширена для режима улучшения (чтобы не масштабировать повторно).
 var _zone_expanded: bool = false
 
@@ -86,12 +95,19 @@ func _ready() -> void:
 	collision_mask = PLAYER_LAYER_BIT
 	add_to_group(BUILD_ZONE_GROUP)
 	_label = _find_label()
+	_pad_sprite = _find_pad_sprite()
 	_setup_label_layout()
 	_pay_timer = _setup_timer()
 	if not body_entered.is_connected(_on_body_entered):
 		body_entered.connect(_on_body_entered)
 	if not body_exited.is_connected(_on_body_exited):
 		body_exited.connect(_on_body_exited)
+	if not DayNightManager.night_started.is_connected(_on_night_started):
+		DayNightManager.night_started.connect(_on_night_started)
+	if not DayNightManager.day_started.is_connected(_on_day_started):
+		DayNightManager.day_started.connect(_on_day_started)
+	# Если зона появилась уже ночью — сразу приглушаем без анимации.
+	_apply_phase_visibility(DayNightManager.get_phase_name() == DayNightManager.PHASE_NIGHT_NAME, false)
 	_refresh_label()
 
 
@@ -419,6 +435,58 @@ func _find_label() -> Label:
 		if child is Label:
 			return child as Label
 	return null
+
+
+## Ищет спрайт-рамку слота (build_pad): по имени "Sprite2D", затем первый дочерний.
+func _find_pad_sprite() -> Sprite2D:
+	var named: Sprite2D = get_node_or_null("Sprite2D") as Sprite2D
+	if named != null:
+		return named
+	for child in get_children():
+		if child is Sprite2D:
+			return child as Sprite2D
+	return null
+
+
+# --- Скрытие слотов ночью ---------------------------------------------------
+
+## Началась ночь: плавно приглушаем рамку и цену, чтобы не мешать обороне.
+func _on_night_started(_wave: int) -> void:
+	_apply_phase_visibility(true, true)
+
+
+## Начался день: возвращаем слоту полную видимость.
+func _on_day_started(_wave: int) -> void:
+	_apply_phase_visibility(false, true)
+
+
+## Плавно (или мгновенно) меняет прозрачность рамки build_pad и подписи цены.
+func _apply_phase_visibility(is_night: bool, animate: bool) -> void:
+	var target_alpha: float = NIGHT_ALPHA if is_night else 1.0
+	if _fade_tween != null and _fade_tween.is_valid():
+		_fade_tween.kill()
+	var targets: Array[CanvasItem] = []
+	if _pad_sprite != null:
+		targets.append(_pad_sprite)
+	if _label != null:
+		targets.append(_label)
+	if targets.is_empty():
+		return
+	if not animate or not is_inside_tree():
+		for item in targets:
+			_set_canvas_alpha(item, target_alpha)
+		return
+	_fade_tween = create_tween()
+	_fade_tween.set_parallel(true)
+	for item in targets:
+		_fade_tween.tween_property(item, "modulate:a", target_alpha, NIGHT_FADE_TIME)
+
+
+## Меняет только альфа-канал modulate, сохраняя оттенок спрайта/подписи.
+func _set_canvas_alpha(item: CanvasItem, alpha: float) -> void:
+	var color: Color = item.modulate
+	color.a = alpha
+	item.modulate = color
 
 
 ## Возвращает Timer оплаты с именем "PayTimer" (берёт существующий или создаёт).
