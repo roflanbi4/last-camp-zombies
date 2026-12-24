@@ -9,6 +9,8 @@ extends Area2D
 ## Слой 2 = Player => бит 2.
 const PLAYER_LAYER_BIT: int = 2
 const STORAGE_GROUP: String = "storage"
+## Слой плоского наземного объекта: паллета склада под персонажами (z = 0).
+const FLAT_GROUND_Z_INDEX: int = -5
 
 ## Интервал сбора ресурсов со стоящих внутри тел, сек.
 @export var drain_interval: float = 0.1
@@ -18,6 +20,8 @@ var _drain_timer: Timer = null
 
 func _ready() -> void:
 	add_to_group(STORAGE_GROUP)
+	# Плоский наземный объект: персонажи ходят поверх паллеты склада.
+	z_index = FLAT_GROUND_Z_INDEX
 	# Ловим только игроков и рабочих (слой 2).
 	collision_mask = PLAYER_LAYER_BIT
 	_drain_timer = _setup_timer("DrainTimer")

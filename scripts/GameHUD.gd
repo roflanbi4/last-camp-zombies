@@ -17,8 +17,19 @@ const JOY_SIZE: float = 160.0
 const JOY_KNOB_RADIUS: float = 36.0
 const JOY_DEADZONE: float = 0.15
 const EDGE_MARGIN: float = 24.0
-## Размер кнопок под касание (px).
-const BUTTON_SIZE: Vector2 = Vector2(200.0, 64.0)
+## Размер кнопок действий (уменьшены на ~25% от 200x64).
+const BUTTON_SIZE: Vector2 = Vector2(150.0, 48.0)
+## Шрифт кнопок действий (13 px вместо прежних 18 px).
+const BUTTON_FONT_SIZE: int = 13
+## Полоса прогресса перезарядки гранаты внутри кнопки (px от краёв кнопки).
+const GRENADE_BAR_HEIGHT: float = 6.0
+const GRENADE_BAR_MARGIN_H: float = 8.0
+const GRENADE_BAR_MARGIN_BOTTOM: float = 4.0
+const GRENADE_BAR_BG_COLOR: Color = Color(0.05, 0.06, 0.08, 0.95)
+const GRENADE_BAR_BORDER_COLOR: Color = Color(0.0, 0.0, 0.0, 0.85)
+## Заливка полосы: янтарная во время перезарядки, зелёная — когда граната готова.
+const GRENADE_BAR_CHARGING_COLOR: Color = Color(0.95, 0.62, 0.18, 1.0)
+const GRENADE_BAR_READY_COLOR: Color = Color(0.35, 0.85, 0.45, 1.0)
 
 ## Награда за рекламу: совпадает с апгрейдом "salvage" в GameManager.
 const SUPPLY_AD_WOOD: int = 30
@@ -48,12 +59,12 @@ const ICON_SIZE: float = 20.0
 const WOOD_ICON: Texture2D = preload("res://assets/sprites/wood_icon.png")
 const SCRAP_ICON: Texture2D = preload("res://assets/sprites/scrap_icon.png")
 const GEAR_ICON: Texture2D = preload("res://assets/sprites/gear_icon.png")
-## Компактная кнопка рекламы: меньше стандартной, с собственными отступами.
+## Компактная кнопка рекламы: меньше стандартной (~25%), с собственными отступами.
 const AD_BUTTON_TEXT: String = "▶ Сброс припасов (Реклама)"
-const AD_BUTTON_SIZE: Vector2 = Vector2(196.0, 48.0)
-const AD_BUTTON_FONT_SIZE: int = 15
-const AD_BUTTON_MARGIN_H: float = 10.0
-const AD_BUTTON_MARGIN_V: float = 5.0
+const AD_BUTTON_SIZE: Vector2 = Vector2(147.0, 36.0)
+const AD_BUTTON_FONT_SIZE: int = 13
+const AD_BUTTON_MARGIN_H: float = 8.0
+const AD_BUTTON_MARGIN_V: float = 4.0
 ## Полоса здоровья Костра: ярко-оранжевая заливка с тёмной окантовкой.
 const HP_BAR_BG_COLOR: Color = Color(0.08, 0.09, 0.11, 0.95)
 const HP_BAR_BORDER_COLOR: Color = Color(0.0, 0.0, 0.0, 0.9)
@@ -88,6 +99,12 @@ var _hp_bar: ProgressBar = null
 var _grenade_button: Button = null
 var _ad_button: Button = null
 var _respawn_label: Label = null
+## Полоса прогресса перезарядки гранаты внутри кнопки.
+var _grenade_progress: ProgressBar = null
+var _grenade_bar_fill_charging: StyleBoxFlat = null
+var _grenade_bar_fill_ready: StyleBoxFlat = null
+## Текущее визуальное состояние полосы (true — граната готова, зелёная заливка).
+var _grenade_ready_visual: bool = false
 ## Игрок, к сигналам которого мы подключились (для показа отсчёта возрождения).
 var _bound_player: Player = null
 
@@ -258,6 +275,10 @@ func _build_action_buttons() -> void:
 	_grenade_button = _make_button("Граната [Пробел]")
 	_grenade_button.visible = false
 	_grenade_button.pressed.connect(_on_grenade_pressed)
+	# Внутренние отступы поменьше, чтобы под текстом поместилась полоса перезарядки.
+	_apply_hud_button_style(_grenade_button, GRENADE_BAR_MARGIN_H, 4.0)
+	_grenade_progress = _make_grenade_progress_bar()
+	_grenade_button.add_child(_grenade_progress)
 	box.add_child(_grenade_button)
 
 	_ad_button = _make_button(AD_BUTTON_TEXT)
@@ -266,6 +287,44 @@ func _build_action_buttons() -> void:
 	_apply_hud_button_style(_ad_button, AD_BUTTON_MARGIN_H, AD_BUTTON_MARGIN_V)
 	_ad_button.pressed.connect(_on_ad_pressed)
 	box.add_child(_ad_button)
+
+
+## Полоса прогресса перезарядки гранаты: тонкая, прижата к низу кнопки,
+## растянута по её ширине (якоря) и не перехватывает нажатия мыши/касания.
+func _make_grenade_progress_bar() -> ProgressBar:
+	var bar: ProgressBar = ProgressBar.new()
+	bar.name = "CooldownBar"
+	bar.anchor_left = 0.0
+	bar.anchor_top = 1.0
+	bar.anchor_right = 1.0
+	bar.anchor_bottom = 1.0
+	bar.offset_left = GRENADE_BAR_MARGIN_H
+	bar.offset_right = -GRENADE_BAR_MARGIN_H
+	bar.offset_top = -(GRENADE_BAR_MARGIN_BOTTOM + GRENADE_BAR_HEIGHT)
+	bar.offset_bottom = -GRENADE_BAR_MARGIN_BOTTOM
+	bar.min_value = 0.0
+	bar.max_value = 1.0
+	bar.value = 1.0
+	bar.show_percentage = false
+	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var background: StyleBoxFlat = StyleBoxFlat.new()
+	background.bg_color = GRENADE_BAR_BG_COLOR
+	background.border_color = GRENADE_BAR_BORDER_COLOR
+	background.set_border_width_all(1)
+	background.set_corner_radius_all(3)
+	bar.add_theme_stylebox_override("background", background)
+	_grenade_bar_fill_charging = _make_grenade_bar_fill(GRENADE_BAR_CHARGING_COLOR)
+	_grenade_bar_fill_ready = _make_grenade_bar_fill(GRENADE_BAR_READY_COLOR)
+	bar.add_theme_stylebox_override("fill", _grenade_bar_fill_charging)
+	return bar
+
+
+## Заливка полосы перезарядки заданного цвета (скруглённые края, без рамки).
+func _make_grenade_bar_fill(color: Color) -> StyleBoxFlat:
+	var style: StyleBoxFlat = StyleBoxFlat.new()
+	style.bg_color = color
+	style.set_corner_radius_all(3)
+	return style
 
 
 ## Крупная надпись по центру экрана с отсчётом до возрождения (скрыта по умолчанию).
@@ -316,7 +375,7 @@ func _make_button(text: String) -> Button:
 	button.custom_minimum_size = BUTTON_SIZE
 	# FOCUS_NONE: иначе сфокусированная кнопка перехватит Пробел (ui_accept) и выстрелит дважды.
 	button.focus_mode = Control.FOCUS_NONE
-	button.add_theme_font_size_override("font_size", 18)
+	button.add_theme_font_size_override("font_size", BUTTON_FONT_SIZE)
 	_apply_hud_button_style(button)
 	return button
 
@@ -489,6 +548,23 @@ func _refresh_grenade_button() -> void:
 		_grenade_button.text = "Перезарядка: %.1fс" % cooldown
 	else:
 		_grenade_button.text = "Граната [Пробел]"
+	_refresh_grenade_progress(cooldown)
+
+
+## Полоса перезарядки: заполняется слева направо по мере готовности гранаты;
+## янтарная во время перезарядки и зелёная, когда граната готова.
+func _refresh_grenade_progress(cooldown: float) -> void:
+	if _grenade_progress == null:
+		return
+	var total: float = maxf(Player.GRENADE_COOLDOWN, 0.01)
+	var ready_ratio: float = 1.0 - clampf(cooldown / total, 0.0, 1.0)
+	_grenade_progress.value = ready_ratio
+	var is_ready: bool = cooldown <= 0.0
+	if is_ready != _grenade_ready_visual:
+		_grenade_ready_visual = is_ready
+		var style: StyleBoxFlat = _grenade_bar_fill_ready if is_ready else _grenade_bar_fill_charging
+		if style != null:
+			_grenade_progress.add_theme_stylebox_override("fill", style)
 
 
 # --- Обработчики данных и кнопок ------------------------------------------

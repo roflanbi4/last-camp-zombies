@@ -56,7 +56,7 @@ func _on_night_started(wave: int) -> void:
 
 
 ## День начался — прекращаем спавн и чистим нереализованную очередь.
-func _on_day_started(_wave: int) -> void:
+func _on_day_started(_day: int) -> void:
 	_spawn_queue.clear()
 	if _spawn_timer != null:
 		_spawn_timer.stop()

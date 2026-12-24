@@ -10,7 +10,9 @@ extends CanvasModulate
 
 const DAY_COLOR: Color = Color(1.0, 1.0, 1.0, 1.0)
 const DUSK_COLOR: Color = Color(0.58, 0.58, 0.80, 1.0)
-const NIGHT_COLOR: Color = Color(0.26, 0.30, 0.55, 1.0)
+## Ночной фильтр чуть светлее: тёмно-синий с меньшим содержанием синего,
+## чтобы по краям экрана читались подступающие зомби.
+const NIGHT_COLOR: Color = Color(0.26, 0.30, 0.44, 1.0)
 ## Длительность плавного перехода цвета, сек.
 const DUSK_TRANSITION_TIME: float = 1.5
 const NIGHT_TRANSITION_TIME: float = 1.2

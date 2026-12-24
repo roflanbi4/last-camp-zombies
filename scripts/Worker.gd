@@ -60,6 +60,8 @@ var _idle_timer: Timer = null
 var _hit_tween: Tween = null
 ## Фаза покачивания при ходьбе.
 var _walk_time: float = 0.0
+## Базовая X-координата якоря рюкзака (для зеркального переноса стопки за спину).
+var _backpack_origin_x: float = 0.0
 ## Тень под основанием (Polygon2D овал).
 var _shadow: Polygon2D = null
 
@@ -77,6 +79,9 @@ func _ready() -> void:
 	_gather_timer = _setup_timer("GatherTimer", gather_interval, false, _on_gather_tick)
 	_idle_timer = _setup_timer("IdleTimer", idle_retry_time, true, _on_idle_timeout)
 	_build_shadow()
+	if _backpack_anchor != null:
+		_backpack_origin_x = _backpack_anchor.position.x
+	_apply_backpack_facing()
 	_change_state(State.IDLE)
 
 
@@ -255,6 +260,19 @@ func _update_walk_animation() -> void:
 				_visuals.rotation = 0.0
 	if _sprite != null and absf(velocity.x) > 0.01:
 		_sprite.flip_h = velocity.x < 0.0
+	# Стопка ресурсов всегда остаётся за спиной: при развороте влево зеркалим X якоря.
+	_apply_backpack_facing()
+
+
+## Зеркалит позицию стопки ресурсов при развороте спрайта по горизонтали:
+## смотрит вправо (flip_h = false) — стопка слева (position.x = -abs(base_x)),
+## смотрит влево (flip_h = true) — стопка справа, за спиной (position.x = +abs(base_x)).
+func _apply_backpack_facing() -> void:
+	if _backpack_anchor == null:
+		return
+	var facing_left: bool = _sprite != null and _sprite.flip_h
+	var base_x: float = absf(_backpack_origin_x)
+	_backpack_anchor.position.x = base_x if facing_left else -base_x
 
 
 ## Тип ресурса, которого сейчас меньше на складе (wood vs scrap).

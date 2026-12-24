@@ -40,6 +40,8 @@ const ZONE_RING_WIDTH: float = 1.5
 ## Число сегментов аппроксимации окружности.
 const ZONE_RING_SEGMENTS: int = 32
 
+## Слой плоского наземного объекта: под персонажами (z = 0), но над землёй (z = -100).
+const FLAT_GROUND_Z_INDEX: int = -5
 ## Радиус действия ловушки (замедление + цепная молния), px.
 ## Радиус дочернего CollisionShape2D синхронизируется с этим значением в _ready().
 @export var attack_range: float = 75.0
@@ -59,6 +61,8 @@ func _ready() -> void:
 	# Ловушка ничего не блокирует и ловит только слой 4 (Enemies).
 	collision_layer = 0
 	collision_mask = ENEMIES_LAYER_BIT
+	# Плоский наземный объект: персонажи ходят поверх ловушки.
+	z_index = FLAT_GROUND_Z_INDEX
 	if not body_entered.is_connected(_on_body_entered):
 		body_entered.connect(_on_body_entered)
 	if not body_exited.is_connected(_on_body_exited):

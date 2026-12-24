@@ -109,6 +109,10 @@ func _ready() -> void:
 	# Строго фиксируем слой 1 (World).
 	collision_layer = WORLD_LAYER_BIT
 	add_to_group(CAMPFIRE_GROUP)
+	# Y-сортировка корневого узла сцены: персонажи и постройки (с z_index = 0)
+	# перекрываются по высоте, а плоские наземные объекты (z = -5) всегда под ними.
+	if get_parent() is Node2D:
+		(get_parent() as Node2D).y_sort_enabled = true
 	if _visual != null:
 		_base_visual_position = _visual.position
 	_build_ground_patch()

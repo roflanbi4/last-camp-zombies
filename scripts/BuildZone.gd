@@ -46,11 +46,12 @@ const LABEL_OUTLINE_SIZE: int = 3
 const LABEL_OUTLINE_COLOR: Color = Color(0.0, 0.0, 0.0, 0.9)
 ## Громкость звука завершения постройки, дБ.
 const BUILD_SOUND_DB: float = -4.0
-## Ночное приглушение слота: рамка build_pad и текст цены почти не видны,
-## чтобы не перекрывать зомби и всплывающие цифры урона во время обороны.
-const NIGHT_ALPHA: float = 0.15
-## Длительность плавного перехода прозрачности при смене фазы, сек.
-const NIGHT_FADE_TIME: float = 0.35
+## Слой плоского наземного объекта: рамка слота под персонажами (z = 0).
+const FLAT_GROUND_Z_INDEX: int = -5
+## Прозрачность подписи апгрейда уже построенного здания, пока игрок не в зоне.
+const UPGRADE_LABEL_IDLE_ALPHA: float = 0.65
+## Прозрачность подписи, когда игрок подошёл к зоне (или здание ещё не построено).
+const UPGRADE_LABEL_ACTIVE_ALPHA: float = 1.0
 
 ## Общий на процесс счётчик построек по типу (ключ — building_name).
 ## Нужен, чтобы одна и та же постройка дорожала при повторных возведениях.
@@ -82,15 +83,15 @@ var _building_level: int = 0
 var _built_instance: Node = null
 var _pay_timer: Timer = null
 var _label: Label = null
-## Рамка слота постройки (спрайт build_pad), приглушается ночью.
+## Рамка слота постройки (спрайт build_pad), ночью полностью скрывается.
 var _pad_sprite: Sprite2D = null
-## Активный Tween ночного приглушения/возврата прозрачности.
-var _fade_tween: Tween = null
 ## Зона уже расширена для режима улучшения (чтобы не масштабировать повторно).
 var _zone_expanded: bool = false
 
 
 func _ready() -> void:
+	# Плоский наземный объект: персонажи ходят поверх рамки слота.
+	z_index = FLAT_GROUND_Z_INDEX
 	# Ловим только игроков и рабочих (слой 2).
 	collision_mask = PLAYER_LAYER_BIT
 	add_to_group(BUILD_ZONE_GROUP)
@@ -106,8 +107,8 @@ func _ready() -> void:
 		DayNightManager.night_started.connect(_on_night_started)
 	if not DayNightManager.day_started.is_connected(_on_day_started):
 		DayNightManager.day_started.connect(_on_day_started)
-	# Если зона появилась уже ночью — сразу приглушаем без анимации.
-	_apply_phase_visibility(DayNightManager.get_phase_name() == DayNightManager.PHASE_NIGHT_NAME, false)
+	# Если зона появилась уже ночью — сразу скрываем слот.
+	_apply_phase_visibility(DayNightManager.get_phase_name() == DayNightManager.PHASE_NIGHT_NAME)
 	_refresh_label()
 
 
@@ -193,6 +194,8 @@ func _on_body_entered(body: Node2D) -> void:
 	if not (body is Player):
 		return
 	_player_inside = true
+	# Игрок подошёл — подпись апгрейда становится полностью яркой (1.0).
+	_apply_label_alpha()
 	if not _is_completed and _pay_timer != null:
 		_pay_timer.start()
 
@@ -201,6 +204,8 @@ func _on_body_exited(body: Node2D) -> void:
 	if not (body is Player):
 		return
 	_player_inside = false
+	# Игрок ушёл — подпись апгрейда снова приглушается (0.65).
+	_apply_label_alpha()
 	if _pay_timer != null:
 		_pay_timer.stop()
 
@@ -286,6 +291,8 @@ func _enter_upgrade_mode() -> void:
 	# заходить и оставаться в зоне апгрейда (×1.35, однократно).
 	_expand_zone_for_upgrade()
 	_refresh_label()
+	# Подпись стала «апгрейдом» — приглушаем её, если игрок не в зоне.
+	_apply_label_alpha()
 	if _player_inside and _pay_timer != null:
 		_pay_timer.start()
 
@@ -375,6 +382,7 @@ func _reset_progress() -> void:
 	_paid_wood = 0
 	_paid_scrap = 0
 	_refresh_label()
+	_apply_label_alpha()
 	if _player_inside and _pay_timer != null:
 		_pay_timer.start()
 
@@ -450,36 +458,35 @@ func _find_pad_sprite() -> Sprite2D:
 
 # --- Скрытие слотов ночью ---------------------------------------------------
 
-## Началась ночь: плавно приглушаем рамку и цену, чтобы не мешать обороне.
+## Началась ночь: полностью скрываем рамку слота и подпись цены, чтобы не мешать обороне.
 func _on_night_started(_wave: int) -> void:
-	_apply_phase_visibility(true, true)
+	_apply_phase_visibility(true)
 
 
-## Начался день: возвращаем слоту полную видимость.
+## Начался день: возвращаем слоту видимость и приглушаем подпись апгрейда, если игрок далеко.
 func _on_day_started(_wave: int) -> void:
-	_apply_phase_visibility(false, true)
+	_apply_phase_visibility(false)
 
 
-## Плавно (или мгновенно) меняет прозрачность рамки build_pad и подписи цены.
-func _apply_phase_visibility(is_night: bool, animate: bool) -> void:
-	var target_alpha: float = NIGHT_ALPHA if is_night else 1.0
-	if _fade_tween != null and _fade_tween.is_valid():
-		_fade_tween.kill()
-	var targets: Array[CanvasItem] = []
+## Ночью слот полностью скрыт (visible = false у рамки и текста цены),
+## днём — виден; прозрачность подписи выставляет _apply_label_alpha().
+func _apply_phase_visibility(is_night: bool) -> void:
 	if _pad_sprite != null:
-		targets.append(_pad_sprite)
+		_pad_sprite.visible = not is_night
 	if _label != null:
-		targets.append(_label)
-	if targets.is_empty():
+		_label.visible = not is_night
+	_apply_label_alpha()
+
+
+## Подпись цены: 1.0, когда игрок внутри зоны или здание ещё не построено;
+## 0.65 — для апгрейда уже построенного здания, пока игрок стоит в стороне.
+func _apply_label_alpha() -> void:
+	if _label == null:
 		return
-	if not animate or not is_inside_tree():
-		for item in targets:
-			_set_canvas_alpha(item, target_alpha)
-		return
-	_fade_tween = create_tween()
-	_fade_tween.set_parallel(true)
-	for item in targets:
-		_fade_tween.tween_property(item, "modulate:a", target_alpha, NIGHT_FADE_TIME)
+	var alpha: float = UPGRADE_LABEL_ACTIVE_ALPHA
+	if is_upgrade_mode() and not _player_inside:
+		alpha = UPGRADE_LABEL_IDLE_ALPHA
+	_set_canvas_alpha(_label, alpha)
 
 
 ## Меняет только альфа-канал modulate, сохраняя оттенок спрайта/подписи.

@@ -77,9 +77,20 @@ const SHADOW_OVAL_HEIGHT: float = 8.0
 const DRONE_ORBIT_RADIUS: float = 34.0
 const DRONE_ORBIT_SPEED: float = 2.5
 const DRONE_TEXTURE_PATH: String = "res://assets/sprites/drone.png"
-const DRONE_BODY_SCALE: float = 0.45
-const DRONE_LIGHT_SIZE: float = 5.0
-const DRONE_LIGHT_COLOR: Color = Color(0.35, 0.75, 1.0, 1.0)
+## Нормальный масштаб спрайта 32x32 (≈27 px — сопоставимо с персонажем).
+const DRONE_BODY_SCALE: float = 0.85
+## Слой отрисовки дрона: поверх персонажей и построек.
+const DRONE_Z_INDEX: int = 15
+## Мягкая пульсация яркости корпуса (имитация мигания голубого сенсора без ColorRect).
+const DRONE_PULSE_SPEED: float = 8.0
+const DRONE_PULSE_MIN_BRIGHTNESS: float = 0.88
+const DRONE_PULSE_MAX_BRIGHTNESS: float = 1.0
+## Контактная тень под дроном: абсолютный z = -1 (под персонажем, а не над ним).
+const DRONE_SHADOW_COLOR: Color = Color(0.0, 0.0, 0.0, 0.30)
+const DRONE_SHADOW_Z_INDEX: int = -1
+const DRONE_SHADOW_OVAL_WIDTH: float = 18.0
+const DRONE_SHADOW_OVAL_HEIGHT: float = 7.0
+const DRONE_SHADOW_OFFSET_Y: float = 9.0
 
 @export var move_speed: float = 160.0
 ## Интервал авто-добычи, сек (синхронизирован с GatherTimer).
@@ -125,13 +136,15 @@ var _hp_bar_fill: ColorRect = null
 var _walk_time: float = 0.0
 ## Тень под ногами (Polygon2D овал).
 var _shadow: Polygon2D = null
-## Разведдрон: узел-тело, пиксельный спрайт корпуса, мигающий синий огонёк.
+## Разведдрон: узел-тело, пиксельный спрайт корпуса и контактная тень под ним.
 var _drone: Node2D = null
 var _drone_body: Sprite2D = null
-var _drone_light: ColorRect = null
-## Текущий угол на орбите и фаза мигания огонька.
+var _drone_shadow: Polygon2D = null
+## Текущий угол на орбите и фаза пульсации корпуса.
 var _drone_orbit_angle: float = 0.0
 var _drone_blink_time: float = 0.0
+## Базовая X-координата якоря рюкзака (для зеркального переноса стопки за спину).
+var _backpack_origin_x: float = 0.0
 
 @onready var _gather_area: Area2D = get_node_or_null("GatherArea") as Area2D
 @onready var _backpack_anchor: Node2D = get_node_or_null("Visuals/BackpackAnchor") as Node2D
@@ -152,6 +165,9 @@ func _ready() -> void:
 	_respawn_timer = _setup_respawn_timer()
 	_build_hp_bar()
 	_build_shadow()
+	if _backpack_anchor != null:
+		_backpack_origin_x = _backpack_anchor.position.x
+	_apply_backpack_facing()
 	_setup_drone_visual()
 	# Первый player_hp_changed шлём отложенно, чтобы HUD успел подключиться.
 	_announce_hp.call_deferred()
@@ -189,6 +205,20 @@ func _update_walk_animation(delta: float, input_dir: Vector2) -> void:
 		_sprite.rotation = lerpf(_sprite.rotation, 0.0, clampf(WALK_BOB_RETURN_SPEED * delta, 0.0, 1.0))
 		if absf(_sprite.rotation) < 0.001:
 			_sprite.rotation = 0.0
+	# Стопка ресурсов всегда остаётся за спиной: при развороте влево зеркалим X якоря.
+	_apply_backpack_facing()
+
+
+## Зеркалит позицию стопки ресурсов при развороте спрайта по горизонтали:
+## смотрит вправо (flip_h = false) — стопка слева (position.x = -abs(base_x)),
+## смотрит влево (flip_h = true) — стопка справа, за спиной (position.x = +abs(base_x)),
+## чтобы брёвна и лом всегда лежали на рюкзаке, а не на лице персонажа.
+func _apply_backpack_facing() -> void:
+	if _backpack_anchor == null:
+		return
+	var facing_left: bool = _sprite != null and _sprite.flip_h
+	var base_x: float = absf(_backpack_origin_x)
+	_backpack_anchor.position.x = base_x if facing_left else -base_x
 
 
 ## Создаёт компактную тёмную полупрозрачную тень под ногами игрока (оврал, z_index = -1),
@@ -214,7 +244,7 @@ func _make_shadow_oval(width: float, height: float) -> PackedVector2Array:
 	return points
 
 
-## Программно создаёт визуал Разведдрона: пиксельный спрайт корпуса + мигающий синий огонёк.
+## Программно создаёт визуал Разведдрона: пиксельный спрайт корпуса 32x32 и контактную тень.
 ## Дрон виден только когда модуль has_drone_module активен (карта или ящик).
 func _setup_drone_visual() -> void:
 	if _drone != null:
@@ -223,32 +253,34 @@ func _setup_drone_visual() -> void:
 
 	_drone = Node2D.new()
 	_drone.name = "Drone"
-	_drone.z_index = 4
+	_drone.z_index = DRONE_Z_INDEX
 	_drone.visible = has_module and not is_dead
 
-	# Пиксельный корпус дрона из Sprite2D с текстурой drone.png.
+	# Контактная тень под дроном: z_as_relative = false, чтобы тень (z = -1)
+	# рисовалась под персонажем и не «всплывала» вместе с корпусом (z = 15).
+	_drone_shadow = Polygon2D.new()
+	_drone_shadow.name = "Shadow"
+	_drone_shadow.z_as_relative = false
+	_drone_shadow.z_index = DRONE_SHADOW_Z_INDEX
+	_drone_shadow.color = DRONE_SHADOW_COLOR
+	_drone_shadow.polygon = _make_shadow_oval(DRONE_SHADOW_OVAL_WIDTH, DRONE_SHADOW_OVAL_HEIGHT)
+	_drone_shadow.position = Vector2(0.0, DRONE_SHADOW_OFFSET_Y)
+	_drone.add_child(_drone_shadow)
+
+	# Пиксельный корпус дрона (32x32, top-down 2.5d) с 4 роторами и голубым сенсором.
 	_drone_body = Sprite2D.new()
 	_drone_body.name = "Body"
 	var tex: Texture2D = load(DRONE_TEXTURE_PATH) as Texture2D
 	if tex != null:
 		_drone_body.texture = tex
 		_drone_body.scale = Vector2.ONE * DRONE_BODY_SCALE
-		_drone_body.offset = tex.get_size() * 0.5
 	_drone_body.position = Vector2.ZERO
 	_drone.add_child(_drone_body)
-
-	# Мигающий голубый огонёк в центре корпуса.
-	_drone_light = ColorRect.new()
-	_drone_light.name = "Light"
-	_drone_light.color = DRONE_LIGHT_COLOR
-	_drone_light.size = Vector2(DRONE_LIGHT_SIZE, DRONE_LIGHT_SIZE)
-	_drone_light.position = Vector2(-DRONE_LIGHT_SIZE * 0.5, -DRONE_LIGHT_SIZE * 0.5)
-	_drone.add_child(_drone_light)
 
 	add_child(_drone)
 
 
-## Обновляет орбиту и мигание Разведдрона каждый кадр (чисто визуально).
+## Обновляет орбиту и пульсацию Разведдрона каждый кадр (чисто визуально).
 func _update_drone_visual(delta: float) -> void:
 	var has_module: bool = bool(GameManager.get_modifier("has_drone_module", false))
 	if _drone == null and has_module:
@@ -267,10 +299,12 @@ func _update_drone_visual(delta: float) -> void:
 		var offset: Vector2 = Vector2(1.0, 0.0).rotated(_drone_orbit_angle) * DRONE_ORBIT_RADIUS
 		_drone.position = offset
 
-		# Голубый огонёк мигает синусоидально.
+		# Мягкая пульсация яркости корпуса (имитация мигания сенсора, без ColorRect).
 		_drone_blink_time += delta
-		var blink: float = 0.4 + 0.6 * abs(sin(_drone_blink_time * 8.0))
-		_drone_light.modulate.a = clampf(blink, 0.0, 1.0)
+		if _drone_body != null:
+			var blink: float = 0.5 + 0.5 * sin(_drone_blink_time * DRONE_PULSE_SPEED)
+			var brightness: float = lerpf(DRONE_PULSE_MIN_BRIGHTNESS, DRONE_PULSE_MAX_BRIGHTNESS, blink)
+			_drone_body.modulate = Color(brightness, brightness, brightness, 1.0)
 
 
 ## Итоговая скорость с учётом апгрейдов (GameManager: player_speed_mult).
