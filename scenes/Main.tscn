@@ -20,24 +20,24 @@
 [ext_resource type="PackedScene" path="res://scenes/FlamethrowerTurret.tscn" id="18_flame"]
 [ext_resource type="PackedScene" path="res://scenes/ElectricTrap.tscn" id="19_trap"]
 [ext_resource type="PackedScene" path="res://scenes/Workshop.tscn" id="20_workshop"]
-[ext_resource type="Texture2D" path="res://assets/sprites/ground_tile.png" id="21_ground"]
-[ext_resource type="Script" path="res://scripts/NightTint.gd" id="22_night"]
-[ext_resource type="Script" path="res://scripts/MapDecor.gd" id="23_decor"]
+[ext_resource type="Texture2D" uid="uid://bmkq8cjm51hlp" path="res://assets/sprites/ground_tile.png" id="21_ground"]
+[ext_resource type="Script" uid="uid://bwvg8j6m6llmi" path="res://scripts/NightTint.gd" id="22_night"]
+[ext_resource type="Script" uid="uid://cppl72kdn8n7d" path="res://scripts/MapDecor.gd" id="23_decor"]
 
 [node name="Main" type="Node2D" unique_id=812354105]
 
-[node name="Ground" type="TextureRect" parent="."]
+[node name="Ground" type="TextureRect" parent="." unique_id=356283837]
 z_index = -100
+texture_repeat = 2
 offset_left = -2048.0
 offset_top = -2048.0
 offset_right = 2048.0
 offset_bottom = 2048.0
 mouse_filter = 2
-texture_repeat = 2
 texture = ExtResource("21_ground")
 stretch_mode = 1
 
-[node name="NightTint" type="CanvasModulate" parent="."]
+[node name="NightTint" type="CanvasModulate" parent="." unique_id=144651511]
 script = ExtResource("22_night")
 
 [node name="Campfire" parent="." unique_id=26648103 instance=ExtResource("7_campfire")]
@@ -134,5 +134,5 @@ script = ExtResource("5_menu")
 [node name="GameOverUI" type="CanvasLayer" parent="." unique_id=1666090509]
 script = ExtResource("6_gameover")
 
-[node name="MapDecor" type="Node2D" parent="."]
+[node name="MapDecor" type="Node2D" parent="." unique_id=578812946]
 script = ExtResource("23_decor")

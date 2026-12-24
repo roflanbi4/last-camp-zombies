@@ -43,6 +43,23 @@ const RECOIL_RETURN_TIME: float = 0.12
 ## Громкость звуков стрельбы турели, дБ.
 const MACHINEGUN_SOUND_DB: float = -5.0
 const FLAME_SOUND_DB: float = -7.0
+## Короткая яркая вспышка света у дула при выстреле (PointLight2D, 0.06 сек).
+const MUZZLE_LIGHT_COLOR: Color = Color(1.0, 0.82, 0.45, 1.0)
+const MUZZLE_LIGHT_ENERGY: float = 2.0
+const MUZZLE_LIGHT_TIME: float = 0.06
+const MUZZLE_LIGHT_TEXTURE_SIZE: int = 64
+## Масштаб текстуры вспышки: радиус света = MUZZLE_LIGHT_TEXTURE_SIZE * scale / 2.
+const MUZZLE_LIGHT_TEXTURE_SCALE: float = 0.9
+## Смещение вспышки от центра турели вдоль прицела (если нет узла "Muzzle").
+const MUZZLE_LIGHT_OFFSET: float = 18.0
+## Точки радиального градиента вспышки [offset, alpha]: плавное затухание к краю.
+const MUZZLE_LIGHT_GRADIENT_STOPS: Array = [
+	[0.0, 1.0],
+	[0.3, 0.75],
+	[0.6, 0.35],
+	[0.85, 0.10],
+	[1.0, 0.0],
+]
 
 var _fire_timer: Timer = null
 var _target: Node2D = null
@@ -53,6 +70,9 @@ var _scan_time: float = 0.0
 ## Исходная позиция узла "Head" (для отката ствола).
 var _head_base_position: Vector2 = Vector2.ZERO
 var _recoil_tween: Tween = null
+## Вспышка света у дула (создаётся программно в _ready).
+var _muzzle_light: PointLight2D = null
+var _muzzle_light_tween: Tween = null
 
 @onready var _head: Node2D = get_node_or_null("Head") as Node2D
 @onready var _muzzle: Node2D = get_node_or_null("Muzzle") as Node2D
@@ -60,6 +80,7 @@ var _recoil_tween: Tween = null
 
 func _ready() -> void:
 	_fire_timer = _setup_fire_timer()
+	_build_muzzle_light()
 	if _head != null:
 		_head_base_position = _head.position
 		_head.rotation = BASE_AIM_ANGLE
@@ -217,14 +238,75 @@ func _spawn_bullet_parent() -> Node:
 	return parent if parent != null else self
 
 
-## Короткая вспышка у дула (если есть узел "Muzzle"); без шейдеров.
+## Короткая вспышка у дула: масштаб узла "Muzzle" (если есть) и яркий
+## PointLight2D на 0.06 сек, чтобы выстрелы подсвечивали зомби ночью.
 func _play_muzzle_flash() -> void:
+	_play_muzzle_light()
 	if _muzzle == null or not is_inside_tree():
 		return
 	var base_scale: Vector2 = _muzzle.scale
 	_muzzle.scale = base_scale * 1.4
 	var tween: Tween = create_tween()
 	tween.tween_property(_muzzle, "scale", base_scale, 0.08)
+
+
+## Создаёт PointLight2D вспышки дула (радиальный градиент, аддитивный режим).
+func _build_muzzle_light() -> void:
+	if _muzzle_light != null and is_instance_valid(_muzzle_light):
+		return
+	if has_node("MuzzleLight"):
+		_muzzle_light = get_node("MuzzleLight") as PointLight2D
+		if _muzzle_light != null:
+			return
+	var gradient: Gradient = Gradient.new()
+	gradient.set_color(0, Color(1.0, 1.0, 1.0, 1.0))
+	gradient.set_color(1, Color(1.0, 1.0, 1.0, 0.0))
+	for stop in MUZZLE_LIGHT_GRADIENT_STOPS:
+		var data: Array = stop as Array
+		var offset: float = float(data[0])
+		if offset <= 0.0 or offset >= 1.0:
+			continue
+		gradient.add_point(offset, Color(1.0, 1.0, 1.0, float(data[1])))
+	var texture: GradientTexture2D = GradientTexture2D.new()
+	texture.gradient = gradient
+	texture.width = MUZZLE_LIGHT_TEXTURE_SIZE
+	texture.height = MUZZLE_LIGHT_TEXTURE_SIZE
+	texture.fill = GradientTexture2D.FILL_RADIAL
+	texture.fill_from = Vector2(0.5, 0.5)
+	texture.fill_to = Vector2(1.0, 0.5)
+	_muzzle_light = PointLight2D.new()
+	_muzzle_light.name = "MuzzleLight"
+	_muzzle_light.texture = texture
+	_muzzle_light.color = MUZZLE_LIGHT_COLOR
+	_muzzle_light.energy = 0.0
+	_muzzle_light.texture_scale = MUZZLE_LIGHT_TEXTURE_SCALE
+	_muzzle_light.blend_mode = Light2D.BLEND_MODE_ADD
+	_muzzle_light.enabled = false
+	add_child(_muzzle_light)
+
+
+## Вспыхивает светом у дула на MUZZLE_LIGHT_TIME и плавно гасит его.
+func _play_muzzle_light() -> void:
+	if _muzzle_light == null or not is_instance_valid(_muzzle_light) or not is_inside_tree():
+		return
+	var dir: Vector2 = _facing.normalized() if _facing.length_squared() > 0.0001 else Vector2.UP
+	var origin: Vector2 = global_position + dir * MUZZLE_LIGHT_OFFSET
+	if _muzzle != null and is_instance_valid(_muzzle):
+		origin = _muzzle.global_position
+	_muzzle_light.global_position = origin
+	if _muzzle_light_tween != null and _muzzle_light_tween.is_valid():
+		_muzzle_light_tween.kill()
+	_muzzle_light.enabled = true
+	_muzzle_light.energy = MUZZLE_LIGHT_ENERGY
+	_muzzle_light_tween = create_tween()
+	_muzzle_light_tween.tween_property(_muzzle_light, "energy", 0.0, MUZZLE_LIGHT_TIME)
+	_muzzle_light_tween.tween_callback(_on_muzzle_light_finished)
+
+
+## Гасит PointLight2D после завершения короткой вспышки.
+func _on_muzzle_light_finished() -> void:
+	if _muzzle_light != null and is_instance_valid(_muzzle_light):
+		_muzzle_light.enabled = false
 
 
 ## Возвращает ближайшего врага из группы "enemies" в радиусе attack_range.

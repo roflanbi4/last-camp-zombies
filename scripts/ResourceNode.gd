@@ -26,6 +26,20 @@ const SHADOW_COLOR: Color = Color(0, 0, 0, 0.35)
 const SHADOW_Z_INDEX: int = -1
 const SHADOW_OVAL_WIDTH: float = 24.0
 const SHADOW_OVAL_HEIGHT: float = 10.0
+## Выброс щепок/искр при ударе (CPUParticles2D one-shot).
+const CHIP_TEXTURE_PATH: String = "res://assets/sprites/particle_spark.png"
+const CHIP_AMOUNT: int = 8
+const CHIP_LIFETIME: float = 0.35
+const CHIP_SPREAD_DEG: float = 70.0
+const CHIP_VELOCITY_MIN: float = 45.0
+const CHIP_VELOCITY_MAX: float = 110.0
+const CHIP_GRAVITY: Vector2 = Vector2(0.0, 260.0)
+const CHIP_SCALE_MIN: float = 1.2
+const CHIP_SCALE_MAX: float = 2.4
+const CHIP_OFFSET: Vector2 = Vector2(0.0, -4.0)
+## Цвет щепок дерева и искр металлолома.
+const CHIP_WOOD_COLOR: Color = Color(0.78, 0.58, 0.32, 1.0)
+const CHIP_SCRAP_COLOR: Color = Color(1.0, 0.86, 0.45, 1.0)
 
 @export_enum("wood", "scrap") var resource_type: String = "wood"
 ## Максимальный запас ресурса в узле.
@@ -40,6 +54,8 @@ var _respawn_timer: Timer = null
 var _default_collision_layer: int = RESOURCES_LAYER_BIT
 ## Тень под основанием (Polygon2D овал).
 var _shadow: Polygon2D = null
+## Частицы удара — щепки/искры (создаётся программно в _ready).
+var _chips: CPUParticles2D = null
 
 
 @onready var _visual: Node2D = get_node_or_null("Visual") as Node2D
@@ -54,6 +70,7 @@ func _ready() -> void:
 	_respawn_timer = _setup_timer("RespawnTimer", _on_respawn_timeout)
 	_apply_resource_texture()
 	_build_shadow()
+	_build_chip_particles()
 	_set_active(true)
 
 
@@ -88,6 +105,7 @@ func _play_mine_feedback(extracted: int) -> void:
 	var color: Color = FLOAT_SCRAP_COLOR if is_scrap else FLOAT_WOOD_COLOR
 	FloatingText.spawn(get_parent(), global_position + Vector2(0.0, FLOAT_OFFSET_Y), "+%d" % extracted, color)
 	SoundManager.play("clank" if is_scrap else "chop", MINE_SOUND_DB)
+	_emit_chips()
 
 
 func get_resource_type() -> String:
@@ -117,6 +135,50 @@ func _play_hit_animation() -> void:
 	_hit_tween = create_tween()
 	_hit_tween.tween_property(_visual, "scale", squashed, SPLAT_HIT_TIME)
 	_hit_tween.tween_property(_visual, "scale", base_scale, SPLAT_HIT_TIME * 2.0)
+
+
+## Создаёт CPUParticles2D для короткого one-shot выброса щепок/искр при ударе.
+func _build_chip_particles() -> void:
+	if _chips != null and is_instance_valid(_chips):
+		return
+	_chips = CPUParticles2D.new()
+	_chips.name = "HitChips"
+	_chips.texture = load(CHIP_TEXTURE_PATH) as Texture2D
+	_chips.amount = CHIP_AMOUNT
+	_chips.lifetime = CHIP_LIFETIME
+	_chips.one_shot = true
+	_chips.explosiveness = 1.0
+	_chips.emitting = false
+	_chips.emission_shape = CPUParticles2D.EMISSION_SHAPE_SPHERE
+	_chips.emission_sphere_radius = 5.0
+	_chips.direction = Vector2(0.0, -1.0)
+	_chips.spread = CHIP_SPREAD_DEG
+	_chips.gravity = CHIP_GRAVITY
+	_chips.initial_velocity_min = CHIP_VELOCITY_MIN
+	_chips.initial_velocity_max = CHIP_VELOCITY_MAX
+	_chips.scale_amount_min = CHIP_SCALE_MIN
+	_chips.scale_amount_max = CHIP_SCALE_MAX
+	_chips.position = CHIP_OFFSET
+	_chips.z_index = 2
+	_chips.color_ramp = _make_chip_ramp()
+	add_child(_chips)
+
+
+## Градиент жизни частицы: белый -> прозрачный (оттенок задаётся через color).
+func _make_chip_ramp() -> Gradient:
+	var ramp: Gradient = Gradient.new()
+	ramp.set_color(0, Color(1.0, 1.0, 1.0, 1.0))
+	ramp.set_color(1, Color(1.0, 1.0, 1.0, 0.0))
+	ramp.add_point(0.7, Color(1.0, 1.0, 1.0, 0.85))
+	return ramp
+
+
+## Запускает one-shot выброс: щепки для дерева, искры для металлолома.
+func _emit_chips() -> void:
+	if _chips == null or not is_instance_valid(_chips):
+		return
+	_chips.color = CHIP_SCRAP_COLOR if resource_type == "scrap" else CHIP_WOOD_COLOR
+	_chips.restart()
 
 
 func _deplete() -> void:

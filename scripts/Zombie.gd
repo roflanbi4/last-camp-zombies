@@ -98,6 +98,12 @@ const SHADOW_COLOR: Color = Color(0, 0, 0, 0.35)
 const SHADOW_Z_INDEX: int = -1
 const SHADOW_OVAL_WIDTH: float = 24.0
 const SHADOW_OVAL_HEIGHT: float = 10.0
+## Крошечные светящиеся глаза (ColorRect 2x2): ярко читаются ночью на тёмном фоне.
+const EYE_COLOR: Color = Color(1.8, 0.25, 0.15, 1.0)
+const EYE_SIZE: Vector2 = Vector2(2.0, 2.0)
+## Позиции глаз в локальных координатах зомби (по пикселям головы спрайта 32x32).
+const EYE_LEFT_POSITION: Vector2 = Vector2(-3.0, -9.0)
+const EYE_RIGHT_POSITION: Vector2 = Vector2(1.0, -9.0)
 
 ## Тип зомби. Значения: "walker" | "runner" | "spitter" | "brute".
 @export_enum("walker", "runner", "spitter", "brute") var zombie_type: String = "walker"
@@ -145,6 +151,8 @@ var _type_scale: float = 1.0
 var _body_radius: float = ZOMBIE_RADIUS
 ## Тень под основанием (Polygon2D овал).
 var _shadow: Polygon2D = null
+## Группа глаз (Node2D с двумя ColorRect) — повторяет покачивание спрайта.
+var _eyes: Node2D = null
 
 
 func _ready() -> void:
@@ -154,6 +162,7 @@ func _ready() -> void:
 	motion_mode = CharacterBody2D.MOTION_MODE_FLOATING
 	add_to_group(ENEMIES_GROUP)
 	_capture_base_visuals()
+	_build_eyes()
 	_attack_timer = _setup_attack_timer()
 	if not _configured:
 		_wave = _read_current_wave()
@@ -496,6 +505,31 @@ func _capture_base_visuals() -> void:
 		_base_shape_radius = (_collision_shape.shape as CircleShape2D).radius
 
 
+## Создаёт два крошечных светящихся глаза (ColorRect 2x2) поверх спрайта.
+## Глаза — дети корня зомби (не спрайта), чтобы тёмный оттенок типа не приглушал
+## их цвет: ночью красные точки ярко читаются на затемнённом фоне.
+func _build_eyes() -> void:
+	if _eyes != null or _sprite == null:
+		return
+	_eyes = Node2D.new()
+	_eyes.name = "Eyes"
+	_eyes.z_index = 1
+	_eyes.add_child(_make_eye("EyeLeft", EYE_LEFT_POSITION))
+	_eyes.add_child(_make_eye("EyeRight", EYE_RIGHT_POSITION))
+	add_child(_eyes)
+
+
+## Один глаз: ColorRect размера EYE_SIZE заданного цвета EYE_COLOR.
+func _make_eye(node_name: String, eye_position: Vector2) -> ColorRect:
+	var eye: ColorRect = ColorRect.new()
+	eye.name = node_name
+	eye.color = EYE_COLOR
+	eye.position = eye_position
+	eye.size = EYE_SIZE
+	eye.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return eye
+
+
 ## Применяет масштаб и оттенок по типу: walker = 1.0, runner = 0.85 (оранжевый),
 ## spitter = 1.0 (ядовито-зелёный), brute = 1.65 (тёмно-красный).
 ## Масштабируются спрайт и радиус CircleShape2D коллизии (радиус дублируется,
@@ -515,6 +549,8 @@ func _apply_type_visuals() -> void:
 		_collision_shape.shape = circle
 	if _shadow != null:
 		_shadow.scale = Vector2.ONE * _type_scale
+	if _eyes != null:
+		_eyes.scale = Vector2.ONE * _type_scale
 
 
 ## Номер волны из DayNightManager (когда зомби заспавнен вручную, без configure()).
@@ -640,12 +676,16 @@ func _play_hit_feedback() -> void:
 func _update_walk_sway(delta: float) -> void:
 	if _sprite == null:
 		return
+	var sway_rotation: float = 0.0
 	if velocity.length_squared() > 1.0:
 		_walk_time += delta
-		_sprite.rotation = sin(_walk_time * WALK_SWAY_SPEED) * WALK_SWAY_AMPLITUDE
+		sway_rotation = sin(_walk_time * WALK_SWAY_SPEED) * WALK_SWAY_AMPLITUDE
 	else:
 		_walk_time = 0.0
-		_sprite.rotation = 0.0
+	_sprite.rotation = sway_rotation
+	# Глаза повторяют покачивание спрайта, оставаясь в его системе координат.
+	if _eyes != null:
+		_eyes.rotation = sway_rotation
 
 
 ## Выпад спрайта в сторону цели при ударе: смещение вперёд и возврат назад.

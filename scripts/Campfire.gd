@@ -28,9 +28,42 @@ const PULSE_BRIGHTNESS: float = 0.12
 ## Тёплый оранжевый ореол света вокруг костра (PointLight2D, аддитивный).
 const HALO_COLOR: Color = Color(1.0, 0.55, 0.18, 1.0)
 const HALO_ENERGY: float = 1.35
-const HALO_TEXTURE_SIZE: int = 64
+## Текстура света 128x128: плавный радиальный градиент до самого края.
+const HALO_TEXTURE_SIZE: int = 128
+## Точки градиента [offset, alpha]: мягкое затухание, alpha = 0 на границе —
+## ночью нет резкой круглой «ступеньки» по краю ореола.
+const HALO_GRADIENT_STOPS: Array = [
+	[0.0, 1.0],
+	[0.22, 0.86],
+	[0.45, 0.60],
+	[0.68, 0.30],
+	[0.85, 0.10],
+	[1.0, 0.0],
+]
 ## Масштаб текстуры света: радиус ореола = HALO_TEXTURE_SIZE * scale / 2.
-const HALO_TEXTURE_SCALE: float = 4.0
+const HALO_TEXTURE_SCALE: float = 2.0
+## Искры от костра: оранжевые частицы, летящие вверх (CPUParticles2D).
+const SPARK_TEXTURE_PATH: String = "res://assets/sprites/particle_spark.png"
+const SPARK_AMOUNT: int = 14
+const SPARK_LIFETIME: float = 1.6
+const SPARK_PREPROCESS: float = 1.0
+const SPARK_EMISSION_RADIUS: float = 6.0
+const SPARK_SPREAD_DEG: float = 26.0
+const SPARK_VELOCITY_MIN: float = 14.0
+const SPARK_VELOCITY_MAX: float = 36.0
+## Лёгкая отрицательная гравитация: искры продолжают дрейфовать вверх.
+const SPARK_GRAVITY: Vector2 = Vector2(0.0, -22.0)
+const SPARK_SCALE_MIN: float = 1.5
+const SPARK_SCALE_MAX: float = 3.0
+const SPARK_OFFSET: Vector2 = Vector2(0.0, -6.0)
+## Градиент цвета искры: жёлто-оранжевая -> красная -> прозрачная.
+const SPARK_RAMP_OFFSETS: Array[float] = [0.0, 0.4, 0.75, 1.0]
+const SPARK_RAMP_COLORS: Array[Color] = [
+	Color(1.0, 0.85, 0.35, 1.0),
+	Color(1.0, 0.55, 0.15, 0.95),
+	Color(0.85, 0.25, 0.08, 0.60),
+	Color(0.30, 0.10, 0.05, 0.0),
+]
 ## Вытоптанная площадка лагеря под костром (рисуется программно, без .tscn).
 ## z_index = -50: выше фона земли (-100), но ниже объектов базы.
 const GROUND_PATCH_Z_INDEX: int = -50
@@ -64,6 +97,8 @@ var _pulse_time: float = 0.0
 var _ground_seed: float = 0.0
 ## Ореол света вокруг костра (создаётся программно в _ready).
 var _halo: PointLight2D = null
+## Искры от костра (CPUParticles2D, создаётся программно в _ready).
+var _sparks: CPUParticles2D = null
 
 ## Необязательный визуальный узел, который трясётся при ударе.
 @onready var _visual: Node2D = get_node_or_null("Visual") as Node2D
@@ -78,6 +113,7 @@ func _ready() -> void:
 	_build_ground_patch()
 	_ground_seed = randf_range(0.0, TAU)
 	_build_halo()
+	_build_sparks()
 	# Мета-бонус HP из GameManager (campfire_hp_lvl) применяется к забегу.
 	max_hp += int(GameManager.get_modifier("campfire_hp_bonus", 0))
 	current_hp = max_hp
@@ -111,9 +147,7 @@ func _build_halo() -> void:
 		_halo = get_node("Halo") as PointLight2D
 		if _halo != null:
 			return
-	var gradient: Gradient = Gradient.new()
-	gradient.set_color(0, Color(1.0, 1.0, 1.0, 1.0))
-	gradient.set_color(1, Color(1.0, 1.0, 1.0, 0.0))
+	var gradient: Gradient = _make_alpha_gradient(HALO_GRADIENT_STOPS)
 	var texture: GradientTexture2D = GradientTexture2D.new()
 	texture.gradient = gradient
 	texture.width = HALO_TEXTURE_SIZE
@@ -129,6 +163,62 @@ func _build_halo() -> void:
 	_halo.texture_scale = HALO_TEXTURE_SCALE
 	_halo.blend_mode = Light2D.BLEND_MODE_ADD
 	add_child(_halo)
+
+
+## Создаёт CPUParticles2D с оранжевыми искрами, летящими вверх от костра.
+func _build_sparks() -> void:
+	if _sparks != null and is_instance_valid(_sparks):
+		return
+	if has_node("Sparks"):
+		_sparks = get_node("Sparks") as CPUParticles2D
+		if _sparks != null:
+			return
+	_sparks = CPUParticles2D.new()
+	_sparks.name = "Sparks"
+	_sparks.texture = load(SPARK_TEXTURE_PATH) as Texture2D
+	_sparks.amount = SPARK_AMOUNT
+	_sparks.lifetime = SPARK_LIFETIME
+	_sparks.one_shot = false
+	_sparks.preprocess = SPARK_PREPROCESS
+	_sparks.emission_shape = CPUParticles2D.EMISSION_SHAPE_SPHERE
+	_sparks.emission_sphere_radius = SPARK_EMISSION_RADIUS
+	_sparks.direction = Vector2(0.0, -1.0)
+	_sparks.spread = SPARK_SPREAD_DEG
+	_sparks.gravity = SPARK_GRAVITY
+	_sparks.initial_velocity_min = SPARK_VELOCITY_MIN
+	_sparks.initial_velocity_max = SPARK_VELOCITY_MAX
+	_sparks.scale_amount_min = SPARK_SCALE_MIN
+	_sparks.scale_amount_max = SPARK_SCALE_MAX
+	_sparks.color = Color.WHITE
+	_sparks.color_ramp = _make_gradient(SPARK_RAMP_OFFSETS, SPARK_RAMP_COLORS)
+	_sparks.position = SPARK_OFFSET
+	_sparks.z_index = 2
+	add_child(_sparks)
+
+
+## Радиальный градиент белого цвета по точкам [offset, alpha] (alpha = 0 на краю).
+func _make_alpha_gradient(stops: Array) -> Gradient:
+	var offsets: Array[float] = []
+	var colors: Array[Color] = []
+	for stop in stops:
+		var data: Array = stop as Array
+		offsets.append(float(data[0]))
+		colors.append(Color(1.0, 1.0, 1.0, float(data[1])))
+	return _make_gradient(offsets, colors)
+
+
+## Строит Gradient по смещениям и цветам: крайние точки задаются явно,
+## промежуточные добавляются через add_point (без рассинхрона массивов).
+func _make_gradient(offsets: Array[float], colors: Array[Color]) -> Gradient:
+	var gradient: Gradient = Gradient.new()
+	var count: int = mini(offsets.size(), colors.size())
+	if count <= 0:
+		return gradient
+	gradient.set_color(0, colors[0])
+	gradient.set_color(1, colors[count - 1])
+	for i in range(1, count - 1):
+		gradient.add_point(offsets[i], colors[i])
+	return gradient
 
 
 ## Создаёт под костром круглую вытоптанную площадку (три концентрических Polygon2D),
@@ -243,6 +333,8 @@ func _destroy() -> void:
 	campfire_destroyed.emit()
 	if not is_inside_tree():
 		return
+	if _sparks != null and is_instance_valid(_sparks):
+		_sparks.emitting = false
 	# Мягкое затемнение как фидбек разрушения.
 	var tween: Tween = create_tween()
 	tween.tween_property(self, "modulate", DESTROY_FADE_COLOR, DESTROY_FADE_TIME)
