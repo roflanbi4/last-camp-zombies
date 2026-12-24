@@ -27,6 +27,10 @@ var run_gears: int = 0
 ## Ключ -> текущий уровень. Цена следующего уровня: META_COST_BASE * (lvl + 1) шестерёнок.
 const META_COST_BASE: int = 20
 const META_SAVE_KEY: String = "meta_upgrades"
+## Ключ сохранения максимальной пережитой волны.
+const BEST_WAVE_SAVE_KEY: String = "best_wave"
+## Максимальная пережитая волна за всё время (рекорд для главного меню).
+var best_wave: int = 0
 const META_UPGRADE_IDS: Array[String] = [
 	"start_wood_lvl",
 	"campfire_hp_lvl",
@@ -154,12 +158,21 @@ func buy_meta_upgrade(upgrade_id: String) -> bool:
 	return true
 
 
-## Сохраняет шестерёнки и мета-прокачку через YandexSDK.
+## Сохраняет шестерёнки, мета-прокачку и рекорд волн через YandexSDK.
 func save_progress() -> void:
 	YandexSDK.save_data({
 		"gears": gears,
 		META_SAVE_KEY: meta_upgrades.duplicate(true),
+		BEST_WAVE_SAVE_KEY: best_wave,
 	})
+
+
+## Обновляет рекорд пережитых волн; при новом рекорде сразу сохраняет прогресс.
+func record_best_wave(wave: int) -> void:
+	if wave <= best_wave:
+		return
+	best_wave = wave
+	save_progress()
 
 
 ## Загружает сохранение (вызывать один раз при старте игры).
@@ -174,6 +187,7 @@ func _on_progress_loaded(data: Dictionary) -> void:
 	if data.is_empty():
 		return
 	gears = int(data.get("gears", 0))
+	best_wave = maxi(best_wave, int(data.get(BEST_WAVE_SAVE_KEY, 0)))
 	var saved: Variant = data.get(META_SAVE_KEY, {})
 	if saved is Dictionary:
 		for key in META_UPGRADE_IDS:

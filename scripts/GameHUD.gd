@@ -31,9 +31,16 @@ const GRENADE_BAR_BORDER_COLOR: Color = Color(0.0, 0.0, 0.0, 0.85)
 const GRENADE_BAR_CHARGING_COLOR: Color = Color(0.95, 0.62, 0.18, 1.0)
 const GRENADE_BAR_READY_COLOR: Color = Color(0.35, 0.85, 0.45, 1.0)
 
-## Награда за рекламу: совпадает с апгрейдом "salvage" в GameManager.
-const SUPPLY_AD_WOOD: int = 30
+## Награда за рекламу: дерево масштабируется от текущей волны (25 + 5 * current_wave),
+## лом — фиксированный бонус.
+const SUPPLY_AD_WOOD_BASE: int = 25
+const SUPPLY_AD_WOOD_PER_WAVE: int = 5
 const SUPPLY_AD_SCRAP: int = 15
+## Перезарядка кнопки рекламы припасов, сек.
+const SUPPLY_AD_COOLDOWN: float = 60.0
+## Текст кнопки рекламы: обычный и с обратным отсчётом перезарядки.
+const AD_BUTTON_TEXT: String = "▶ Припасы (Реклама)"
+const AD_BUTTON_COOLDOWN_TEXT: String = "▶ Припасы (%dс)"
 
 const PHASE_COLOR_DAY: Color = Color(1.0, 0.92, 0.55)
 const PHASE_COLOR_DUSK: Color = Color(1.0, 0.6, 0.3)
@@ -60,11 +67,17 @@ const WOOD_ICON: Texture2D = preload("res://assets/sprites/wood_icon.png")
 const SCRAP_ICON: Texture2D = preload("res://assets/sprites/scrap_icon.png")
 const GEAR_ICON: Texture2D = preload("res://assets/sprites/gear_icon.png")
 ## Компактная кнопка рекламы: меньше стандартной (~25%), с собственными отступами.
-const AD_BUTTON_TEXT: String = "▶ Сброс припасов (Реклама)"
 const AD_BUTTON_SIZE: Vector2 = Vector2(147.0, 36.0)
 const AD_BUTTON_FONT_SIZE: int = 13
 const AD_BUTTON_MARGIN_H: float = 8.0
 const AD_BUTTON_MARGIN_V: float = 4.0
+## Компактная кнопка Mute в правом верхнем углу (иконка меняется по состоянию звука).
+const MUTE_BUTTON_SIZE: Vector2 = Vector2(38.0, 28.0)
+const MUTE_BUTTON_FONT_SIZE: int = 16
+const MUTE_BUTTON_MARGIN_H: float = 6.0
+const MUTE_BUTTON_MARGIN_V: float = 2.0
+const MUTE_ICON_ON: String = "🔊"
+const MUTE_ICON_OFF: String = "🔇"
 ## Полоса здоровья Костра: ярко-оранжевая заливка с тёмной окантовкой.
 const HP_BAR_BG_COLOR: Color = Color(0.08, 0.09, 0.11, 0.95)
 const HP_BAR_BORDER_COLOR: Color = Color(0.0, 0.0, 0.0, 0.9)
@@ -149,8 +162,15 @@ var _timer_label: Label = null
 var _hp_bar: ProgressBar = null
 var _grenade_button: Button = null
 var _ad_button: Button = null
+var _mute_button: Button = null
 var _start_wave_button: Button = null
 var _respawn_label: Label = null
+## Остаток перезарядки кнопки рекламы припасов, сек (0 — кнопка активна).
+var _supply_ad_cooldown_left: float = 0.0
+## Окно/вкладка потеряли фокус (звук и пауза удерживаются до возврата фокуса).
+var _focus_lost: bool = false
+## Пауза была поставлена именно из-за потери фокуса (снимаем только её).
+var _auto_paused_by_focus: bool = false
 ## Полоса прогресса перезарядки гранаты внутри кнопки.
 var _grenade_progress: ProgressBar = null
 var _grenade_bar_fill_charging: StyleBoxFlat = null
@@ -196,17 +216,23 @@ func _ready() -> void:
 	DayNightManager.day_started.connect(_on_phase_started)
 	DayNightManager.dusk_started.connect(_on_phase_started)
 	DayNightManager.night_started.connect(_on_phase_started)
+	if not YandexSDK.ad_finished.is_connected(_on_ad_finished):
+		YandexSDK.ad_finished.connect(_on_ad_finished)
 
 	_on_resources_changed(GameManager.wood, GameManager.scrap)
 	_on_gears_changed(GameManager.gears)
 	_on_time_updated(DayNightManager.time_left, DayNightManager.get_phase_name())
 	_on_phase_started(DayNightManager.current_wave)
+	_refresh_mute_button()
+	_refresh_supply_ad_button(0.0)
 
 
 func _process(delta: float) -> void:
 	_try_bind_player()
 	_try_bind_wave_spawner()
 	_refresh_respawn_label()
+	# Перезарядка кнопки рекламы тикает всегда (даже на паузе меню/карточек).
+	_refresh_supply_ad_button(delta)
 	# При паузе отпускаем действия джойстика, иначе персонаж поедет сам.
 	if get_tree().paused:
 		_reset_joystick()
@@ -215,6 +241,73 @@ func _process(delta: float) -> void:
 	_refresh_grenade_button()
 	_refresh_offscreen_indicators()
 	_refresh_tutorial(delta)
+
+
+# --- Реакция на потерю/возврат фокуса окна и вкладки ------------------------
+
+## При сворачивании/переключении вкладки браузера глушим звук и ставим игру на паузу;
+## при возврате фокуса снимаем паузу и возвращаем звук (с учётом ручного Mute игрока).
+func _notification(what: int) -> void:
+	match what:
+		NOTIFICATION_WM_WINDOW_FOCUS_OUT, NOTIFICATION_APPLICATION_FOCUS_OUT:
+			_on_focus_lost()
+		NOTIFICATION_WM_WINDOW_FOCUS_IN, NOTIFICATION_APPLICATION_FOCUS_IN:
+			_on_focus_gained()
+
+
+func _on_focus_lost() -> void:
+	if not is_node_ready() or _focus_lost:
+		return
+	_focus_lost = true
+	# Во время рекламы паузу и звук уже удерживает YandexSDK (см. _on_ad_finished).
+	if YandexSDK.is_ad_running():
+		return
+	SoundManager.set_focus_muted(true)
+	if not get_tree().paused:
+		_auto_paused_by_focus = true
+		get_tree().paused = true
+	_reset_joystick()
+
+
+func _on_focus_gained() -> void:
+	if not is_node_ready() or not _focus_lost:
+		return
+	_focus_lost = false
+	# Если реклама ещё идёт, она сама снимет паузу и вернёт звук в _end_ad().
+	if YandexSDK.is_ad_running():
+		return
+	SoundManager.set_focus_muted(false)
+	_refresh_mute_button()
+	if _auto_paused_by_focus:
+		_auto_paused_by_focus = false
+		if not _is_blocking_ui_open():
+			get_tree().paused = false
+
+
+## Реклама завершилась, пока окно было без фокуса: снова ставим паузу и глушим звук,
+## чтобы игра не пошла в фоне; снимет их возврат фокуса.
+func _on_ad_finished(_rewarded: bool) -> void:
+	if not is_node_ready() or not _focus_lost:
+		return
+	if not get_tree().paused:
+		_auto_paused_by_focus = true
+		get_tree().paused = true
+	SoundManager.set_focus_muted(true)
+
+
+## Открыт ли экран, который сам удерживает паузу (меню, выбор карточек, поражение).
+func _is_blocking_ui_open() -> bool:
+	var scene: Node = get_tree().current_scene
+	if scene == null:
+		return false
+	for child in scene.get_children():
+		if child is MainMenuUI and (child as MainMenuUI).visible:
+			return true
+		if child is UpgradeCardUI and (child as UpgradeCardUI).is_offer_visible():
+			return true
+		if child is GameOverUI and (child as GameOverUI).visible:
+			return true
+	return false
 
 
 # --- Построение интерфейса ------------------------------------------------
@@ -284,6 +377,15 @@ func _build_top_bar() -> void:
 	_hp_bar.add_theme_stylebox_override("background", _make_hp_bar_background())
 	_hp_bar.add_theme_stylebox_override("fill", _make_hp_bar_fill())
 	bar.add_child(_hp_bar)
+
+	_mute_button = _make_button(MUTE_ICON_ON)
+	_mute_button.name = "MuteButton"
+	_mute_button.custom_minimum_size = MUTE_BUTTON_SIZE
+	_mute_button.add_theme_font_size_override("font_size", MUTE_BUTTON_FONT_SIZE)
+	_mute_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_apply_hud_button_style(_mute_button, MUTE_BUTTON_MARGIN_H, MUTE_BUTTON_MARGIN_V)
+	_mute_button.pressed.connect(_on_mute_pressed)
+	bar.add_child(_mute_button)
 
 
 ## Группа «иконка ресурса + счётчик» для верхней панели.
@@ -986,8 +1088,11 @@ func _on_time_updated(time_left: float, phase: String) -> void:
 	_phase_label.add_theme_color_override("font_color", _phase_color(phase))
 
 
-func _on_phase_started(_wave: int) -> void:
+func _on_phase_started(wave: int) -> void:
 	var phase_name: String = DayNightManager.get_phase_name()
+	# Новый день после волны wave означает, что волна (wave - 1) успешно пережита.
+	if phase_name == DayNightManager.PHASE_DAY_NAME and wave > 1:
+		GameManager.record_best_wave(wave - 1)
 	# Кнопка досрочного старта видна только днём (DAY) и исчезает в DUSK/NIGHT.
 	if _start_wave_button != null:
 		_start_wave_button.visible = phase_name == DayNightManager.PHASE_DAY_NAME
@@ -1035,6 +1140,11 @@ func _on_start_wave_pressed() -> void:
 
 
 func _on_ad_pressed() -> void:
+	if _supply_ad_cooldown_left > 0.0:
+		return
+	# Перезарядка стартует в момент запроса рекламы (защита от спама нажатиями).
+	_supply_ad_cooldown_left = SUPPLY_AD_COOLDOWN
+	_refresh_supply_ad_button(0.0)
 	if supply_ad_requested.get_connections().is_empty():
 		grant_supply_reward()
 	else:
@@ -1043,5 +1153,37 @@ func _on_ad_pressed() -> void:
 
 ## Награда за рекламу (вызывать после успешного показа рекламы из SDK).
 func grant_supply_reward() -> void:
-	GameManager.add_resource(GameManager.RES_WOOD, SUPPLY_AD_WOOD)
+	GameManager.add_resource(GameManager.RES_WOOD, get_supply_ad_wood_reward())
 	GameManager.add_resource(GameManager.RES_SCRAP, SUPPLY_AD_SCRAP)
+
+
+## Дерево за рекламу припасов: 25 + 5 * current_wave.
+func get_supply_ad_wood_reward() -> int:
+	return SUPPLY_AD_WOOD_BASE + SUPPLY_AD_WOOD_PER_WAVE * DayNightManager.current_wave
+
+
+## Кнопка рекламы: обратный отсчёт перезарядки прямо в тексте, блокировка нажатий.
+func _refresh_supply_ad_button(delta: float) -> void:
+	if _ad_button == null:
+		return
+	if _supply_ad_cooldown_left > 0.0:
+		_supply_ad_cooldown_left = maxf(_supply_ad_cooldown_left - delta, 0.0)
+	var on_cooldown: bool = _supply_ad_cooldown_left > 0.0
+	_ad_button.disabled = on_cooldown
+	if on_cooldown:
+		_ad_button.text = AD_BUTTON_COOLDOWN_TEXT % int(ceil(_supply_ad_cooldown_left))
+	else:
+		_ad_button.text = AD_BUTTON_TEXT
+
+
+## Кнопка Mute: переключает ручной Mute игрока через шину Master.
+func _on_mute_pressed() -> void:
+	SoundManager.toggle_manual_mute()
+	_refresh_mute_button()
+
+
+## Иконка кнопки Mute по текущему ручному состоянию звука.
+func _refresh_mute_button() -> void:
+	if _mute_button == null:
+		return
+	_mute_button.text = MUTE_ICON_OFF if SoundManager.is_manual_muted() else MUTE_ICON_ON

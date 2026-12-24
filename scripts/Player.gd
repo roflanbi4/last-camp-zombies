@@ -211,6 +211,13 @@ func _physics_process(delta: float) -> void:
 	if _grenade_cooldown_left > 0.0:
 		_grenade_cooldown_left = maxf(_grenade_cooldown_left - delta, 0.0)
 	var input_dir: Vector2 = Input.get_vector("ui_left", "ui_right", "ui_up", "ui_down")
+	# Стрелки клавиатуры как альтернатива WASD (в input map привязаны только WASD).
+	var arrow_dir: Vector2 = Vector2(
+		float(Input.is_key_pressed(KEY_RIGHT)) - float(Input.is_key_pressed(KEY_LEFT)),
+		float(Input.is_key_pressed(KEY_DOWN)) - float(Input.is_key_pressed(KEY_UP)))
+	input_dir += arrow_dir
+	if input_dir.length() > 1.0:
+		input_dir = input_dir.normalized()
 	if input_dir.length_squared() > 0.0001:
 		_last_move_dir = input_dir.normalized()
 	velocity = input_dir * get_move_speed()
@@ -340,9 +347,14 @@ func get_move_speed() -> float:
 	return move_speed * float(GameManager.get_modifier("player_speed_mult", 1.0))
 
 
-## Пробел (ui_accept) — бросок гранаты, если модуль выдан.
+## Пробел (ui_accept) или правая кнопка мыши — бросок гранаты, если модуль выдан.
 func _unhandled_input(event: InputEvent) -> void:
-	if event.is_action_pressed("ui_accept") and not event.is_echo():
+	var wants_grenade: bool = event.is_action_pressed("ui_accept") and not event.is_echo()
+	if event is InputEventMouseButton:
+		var mouse_button: InputEventMouseButton = event as InputEventMouseButton
+		if mouse_button.button_index == MOUSE_BUTTON_RIGHT and mouse_button.pressed:
+			wants_grenade = true
+	if wants_grenade:
 		if throw_grenade():
 			get_viewport().set_input_as_handled()
 

@@ -35,6 +35,10 @@ var _streams: Dictionary = {}
 var _players: Array[AudioStreamPlayer] = []
 var _next_player: int = 0
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
+## Ручной Mute игрока (кнопка 🔊/🔇 в HUD) — сохраняется при возврате фокуса.
+var _manual_muted: bool = false
+## Временное авто-глушение при потере фокуса окна/вкладки.
+var _focus_muted: bool = false
 
 
 func _ready() -> void:
@@ -84,7 +88,38 @@ func is_master_muted() -> bool:
 
 ## Ручное вкл/выкл звука через шину Master (тот же механизм, что у YandexSDK).
 func set_master_muted(muted: bool) -> void:
-	AudioServer.set_bus_mute(MASTER_BUS_INDEX, muted)
+	set_manual_muted(muted)
+
+
+## Ручной Mute игрока (кнопка звука в HUD): запоминается отдельно от фокус-глушения.
+func set_manual_muted(muted: bool) -> void:
+	_manual_muted = muted
+	_apply_effective_mute()
+
+
+## Переключает ручной Mute и возвращает новое состояние (true — звук выключен).
+func toggle_manual_mute() -> bool:
+	set_manual_muted(not _manual_muted)
+	return _manual_muted
+
+
+## Выключен ли звук вручную игроком.
+func is_manual_muted() -> bool:
+	return _manual_muted
+
+
+## Авто-глушение при потере фокуса окна/вкладки. При возврате фокуса звук
+## восстанавливается с учётом ручного Mute игрока.
+func set_focus_muted(muted: bool) -> void:
+	if _focus_muted == muted:
+		return
+	_focus_muted = muted
+	_apply_effective_mute()
+
+
+## Итоговый mute шины Master: ручной Mute ИЛИ авто-глушение по фокусу.
+func _apply_effective_mute() -> void:
+	AudioServer.set_bus_mute(MASTER_BUS_INDEX, _manual_muted or _focus_muted)
 
 
 ## Останавливает все звучащие эффекты (например, при переходе в меню).

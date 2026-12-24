@@ -26,6 +26,8 @@ var _js_callbacks: Array = []
 var _load_data_callback: JavaScriptObject = null
 var _ad_running: bool = false
 var _sound_was_muted: bool = false
+## Флаг: LoadingAPI.ready() уже отправлен в этой сессии (обязателен один раз для модерации).
+var _game_ready_sent: bool = false
 
 
 func _ready() -> void:
@@ -134,6 +136,24 @@ func show_rewarded_ad(on_rewarded: Callable) -> void:
 	_end_ad(true)
 	if on_rewarded.is_valid():
 		on_rewarded.call()
+
+
+## Обязательный вызов LoadingAPI.ready(): сообщает Яндексу, что игра загрузилась и
+## показала главное меню. Вызывается один раз за сессию, только в браузере с SDK.
+func game_ready() -> void:
+	if _game_ready_sent:
+		return
+	if not OS.has_feature("web"):
+		return
+	if JavaScriptBridge.get_interface(JS_SDK_NAME) == null:
+		return
+	_game_ready_sent = true
+	JavaScriptBridge.eval("window.ysdk && window.ysdk.features && window.ysdk.features.LoadingAPI && window.ysdk.features.LoadingAPI.ready && window.ysdk.features.LoadingAPI.ready();")
+
+
+## Идёт ли сейчас показ рекламы (полноэкранной или за вознаграждение).
+func is_ad_running() -> bool:
+	return _ad_running
 
 
 ## Сообщает Яндексу, что геймплей готов (загрузка завершена).

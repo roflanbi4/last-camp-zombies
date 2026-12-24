@@ -15,6 +15,10 @@ const EDGE_MARGIN: float = 24.0
 const BUTTON_MIN_SIZE: Vector2 = Vector2(0.0, 56.0)
 const TITLE_COLOR: Color = Color(1.0, 0.85, 0.45)
 const GEARS_COLOR: Color = Color(1.0, 0.85, 0.35)
+const RECORD_COLOR: Color = Color(0.78, 0.84, 0.92)
+## Формат строки рекорда пережитых волн в главном меню.
+const RECORD_TEXT_FORMAT: String = "Рекорд: Волна %d"
+const RECORD_EMPTY_TEXT: String = "Рекорд: —"
 ## Тёмно-графитовая палитра с оранжевым акцентом (как в HUD и карточках).
 const BG_COLOR: Color = Color(0.03, 0.04, 0.06, 0.9)
 const PANEL_BG_COLOR: Color = Color(0.11, 0.12, 0.15, 0.98)
@@ -45,6 +49,7 @@ const UPGRADE_INFO: Array = [
 signal play_pressed
 
 var _gears_label: Label = null
+var _best_wave_label: Label = null
 var _upgrade_buttons: Dictionary = {}
 var _root: Control = null
 
@@ -58,6 +63,8 @@ func _ready() -> void:
 	GameManager.meta_upgrades_changed.connect(_on_meta_changed)
 	_refresh_all()
 	get_tree().paused = true
+	# Главное меню построено и показано — сообщаем Яндексу, что игра загрузилась.
+	YandexSDK.game_ready()
 	YandexSDK.gameplay_ready()
 
 
@@ -112,6 +119,12 @@ func _build_ui() -> void:
 	_gears_label.add_theme_font_size_override("font_size", 24)
 	_gears_label.add_theme_color_override("font_color", GEARS_COLOR)
 	column.add_child(_gears_label)
+
+	_best_wave_label = Label.new()
+	_best_wave_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_best_wave_label.add_theme_font_size_override("font_size", 20)
+	_best_wave_label.add_theme_color_override("font_color", RECORD_COLOR)
+	column.add_child(_best_wave_label)
 
 	var panel: PanelContainer = PanelContainer.new()
 	panel.add_theme_stylebox_override("panel", _make_panel_style())
@@ -210,6 +223,11 @@ func _apply_accent_button_style(button: Button) -> void:
 
 func _refresh_all() -> void:
 	_gears_label.text = "Шестерёнки: %d" % GameManager.gears
+	if _best_wave_label != null:
+		if GameManager.best_wave > 0:
+			_best_wave_label.text = RECORD_TEXT_FORMAT % GameManager.best_wave
+		else:
+			_best_wave_label.text = RECORD_EMPTY_TEXT
 	for info in UPGRADE_INFO:
 		var upgrade_id: String = info[0]
 		var lvl: int = int(GameManager.meta_upgrades.get(upgrade_id, 0))
