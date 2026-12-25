@@ -24,6 +24,10 @@ const ENEMIES_GROUP: String = "enemies"
 ## Короткая пауза перед рассветом после зачистки волны, сек.
 const WAVE_CLEARED_DELAY: float = 1.0
 
+## Бонус «Идеальная оборона»: если за ночь Костёр не получил ни единицы урона,
+## на рассвете игрок получает PERFECT_DEFENSE_GEAR_REWARD шестерёнок.
+const PERFECT_DEFENSE_GEAR_REWARD: int = 10
+
 ## Строковые имена фаз (используются в HUD через signal time_updated).
 const PHASE_DAY_NAME: String = "DAY"
 const PHASE_DUSK_NAME: String = "DUSK"
@@ -74,6 +78,9 @@ signal time_updated(time_left: float, phase: String)
 ## Волна зачищена: все зомби текущей волны выпущены и уничтожены (HUD показывает
 ## всплывающий текст «Волна зачищена!»), через WAVE_CLEARED_DELAY начнётся DAY.
 signal wave_cleared(wave: int)
+## «Идеальная оборона»: ночь (wave) пережита без единого урона по Костру.
+## Шестерёнки уже начислены, HUD показывает золотую плашку.
+signal perfect_defense(wave: int)
 
 ## Текущая фаза суток.
 var current_phase: Phase = Phase.DAY
@@ -91,6 +98,10 @@ var _wave_cleared: bool = false
 var _dawn_delay_left: float = -1.0
 ## Активный ночной модификатор текущей ночи ("" — нет модификатора).
 var active_night_modifier: String = NIGHT_MODIFIER_NONE
+## Идёт ночная фаза (для учёта урона по Костру в рамках одной ночи).
+var _night_active: bool = false
+## Костёр получил хотя бы единицу урона в текущую ночь.
+var _campfire_damaged_this_night: bool = false
 
 
 func _ready() -> void:
@@ -119,6 +130,8 @@ func reset_cycle() -> void:
 	current_wave = 1
 	_announced = false
 	active_night_modifier = NIGHT_MODIFIER_NONE
+	_night_active = false
+	_campfire_damaged_this_night = false
 	_reset_wave_clear_state()
 
 
@@ -213,6 +226,7 @@ func _can_start_dawn_delay() -> bool:
 ## зачищена!» игрок получил полноценный день, а не мгновенные сумерки.
 func _enter_wave_cleared_day() -> void:
 	_wave_cleared = true
+	_finish_night_perfect_check()
 	current_wave += 1
 	_enter_phase(Phase.DAY)
 	time_left = DAY_DURATION
@@ -238,6 +252,7 @@ func _enter_next_phase() -> void:
 		Phase.DUSK:
 			_enter_phase(Phase.NIGHT)
 		Phase.NIGHT:
+			_finish_night_perfect_check()
 			current_wave += 1
 			_enter_phase(Phase.DAY)
 
@@ -250,10 +265,32 @@ func _enter_phase(phase: Phase) -> void:
 	time_left = _phase_duration(phase)
 	_reset_wave_clear_state()
 	if phase == Phase.NIGHT:
+		# Ночь началась: обнуляем счётчик урона по Костру для бонуса «Идеальная оборона».
+		_night_active = true
+		_campfire_damaged_this_night = false
 		_roll_night_modifier()
 	else:
+		_night_active = false
 		active_night_modifier = NIGHT_MODIFIER_NONE
 	_emit_phase_started(phase)
+
+
+## Костёр получил урон (вызывает Campfire.take_damage): ночь больше не «идеальная».
+func notify_campfire_damaged() -> void:
+	if _night_active:
+		_campfire_damaged_this_night = true
+
+
+## Рассвет после ночи: если Костёр не получил ни единицы урона — начисляем
+## +PERFECT_DEFENSE_GEAR_REWARD шестерёнок и сообщаем HUD сигналом perfect_defense.
+func _finish_night_perfect_check() -> void:
+	if not _night_active:
+		return
+	_night_active = false
+	if _campfire_damaged_this_night:
+		return
+	GameManager.add_resource(GameManager.RES_GEARS, PERFECT_DEFENSE_GEAR_REWARD)
+	perfect_defense.emit(current_wave)
 
 
 ## Случайно выбирает ночной модификатор для текущей волны (с 3-й ночи).

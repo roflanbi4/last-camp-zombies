@@ -16,6 +16,16 @@ extends CharacterBody2D
 const PLAYER_LAYER_BIT: int = 2
 const STORAGE_GROUP: String = "storage"
 const NODE_GROUP_SUFFIX: String = "_node"
+## Группа всех рабочих: по ней считается мягкое расталкивание (separation).
+const WORKERS_GROUP: String = "workers"
+## Расталкивание: радиус действия (px), сила отталкивания (px/s) и скорость
+## сглаживания вектора (1/с), чтобы рабочие не слипались друг в друга.
+const SEPARATION_RADIUS: float = 26.0
+const SEPARATION_FORCE: float = 55.0
+const SEPARATION_SMOOTHING: float = 12.0
+## Индивидуальное смещение точки подхода к узлу/складу (в пределах ±18 px),
+## чтобы рабочие бежали рядом, а не в одну точку.
+const APPROACH_OFFSET_RANGE: float = 18.0
 ## Компактный бейдж рюкзака: иконка ресурса 9x9 + подпись количества «N/M»
 ## над головой рабочего (вместо высокой стопки спрайтов за спиной).
 const ICON_SIZE: float = 9.0
@@ -86,6 +96,10 @@ var _backpack_badge_icons: Array[Control] = []
 var _backpack_badge_icon_key: String = ""
 ## Тень под основанием (Polygon2D овал).
 var _shadow: Polygon2D = null
+## Индивидуальное смещение точки подхода к ресурсу/складу (±18 px), задаётся при спавне.
+var _approach_offset: Vector2 = Vector2.ZERO
+## Сглаженный вектор расталкивания от других рабочих (px/s).
+var _separation_velocity: Vector2 = Vector2.ZERO
 
 @onready var _visuals: Node2D = get_node_or_null("Visuals") as Node2D
 @onready var _backpack_anchor: Node2D = get_node_or_null("Visuals/BackpackAnchor") as Node2D
@@ -96,6 +110,12 @@ func _ready() -> void:
 	collision_layer = PLAYER_LAYER_BIT
 	# Рабочие ни с чем не сталкиваются физически: не застревают в Костре и постройках.
 	collision_mask = 0
+	# Группа "workers" — для мягкого расталкивания рабочих друг от друга.
+	add_to_group(WORKERS_GROUP)
+	# Индивидуальное смещение точки подхода вокруг узла добычи и склада (±18 px).
+	_approach_offset = Vector2(
+		randf_range(-APPROACH_OFFSET_RANGE, APPROACH_OFFSET_RANGE),
+		randf_range(-APPROACH_OFFSET_RANGE, APPROACH_OFFSET_RANGE))
 	# Бонус вместимости из апгрейдов (GameManager: worker_capacity_bonus).
 	max_capacity += int(GameManager.get_modifier("worker_capacity_bonus", 0))
 	_gather_timer = _setup_timer("GatherTimer", gather_interval, false, _on_gather_tick)
@@ -107,7 +127,7 @@ func _ready() -> void:
 	_change_state(State.IDLE)
 
 
-func _physics_process(_delta: float) -> void:
+func _physics_process(delta: float) -> void:
 	match state:
 		State.IDLE:
 			_process_idle()
@@ -117,6 +137,11 @@ func _physics_process(_delta: float) -> void:
 			_process_gathering()
 		State.MOVE_TO_STORAGE:
 			_process_move_to_storage()
+	# Мягкое расталкивание: добавляем плавный вектор отталкивания к скорости
+	# и только потом двигаем тело (move_and_slide вызывается один раз здесь).
+	_separation_velocity = _compute_separation_velocity(delta)
+	velocity += _separation_velocity
+	move_and_slide()
 	_update_walk_animation()
 
 
@@ -177,7 +202,8 @@ func _process_move_to_resource() -> void:
 	if not _is_target_valid():
 		_change_state(State.IDLE)
 		return
-	var target_pos: Vector2 = _target_resource.global_position
+	# Точка подхода смещена индивидуально (±18 px), чтобы рабочие не слипались у узла.
+	var target_pos: Vector2 = _target_resource.global_position + _approach_offset
 	if global_position.distance_to(target_pos) <= arrive_distance:
 		velocity = Vector2.ZERO
 		_change_state(State.GATHERING)
@@ -197,14 +223,16 @@ func _process_move_to_storage() -> void:
 		if _target_storage == null:
 			_change_state(State.IDLE)
 			return
-	var dist: float = global_position.distance_to(_target_storage.global_position)
+	# Точка подхода к складу тоже индивидуально смещена (±18 px).
+	var storage_pos: Vector2 = _target_storage.global_position + _approach_offset
+	var dist: float = global_position.distance_to(storage_pos)
 	if dist <= arrive_distance:
 		# Стоим на складе и ждём, пока StorageZone заберёт ресурсы.
 		velocity = Vector2.ZERO
 		if backpack.is_empty():
 			_change_state(State.IDLE)
 		return
-	_move_towards(_target_storage.global_position)
+	_move_towards(storage_pos)
 
 
 # --- События таймеров ------------------------------------------------------
@@ -285,7 +313,33 @@ func _move_towards(point: Vector2) -> void:
 		velocity = to_target.normalized() * _get_effective_move_speed()
 	else:
 		velocity = Vector2.ZERO
-	move_and_slide()
+
+
+## Плавный вектор расталкивания от других рабочих из группы "workers".
+## Если дистанция меньше SEPARATION_RADIUS (26 px), к скорости добавляется
+## отталкивание силой до SEPARATION_FORCE (~55 px/s), сглаженное по времени.
+func _compute_separation_velocity(delta: float) -> Vector2:
+	var push: Vector2 = Vector2.ZERO
+	for node in get_tree().get_nodes_in_group(WORKERS_GROUP):
+		if node == self or not (node is Node2D):
+			continue
+		if node.is_queued_for_deletion():
+			continue
+		var other: Node2D = node as Node2D
+		var diff: Vector2 = global_position - other.global_position
+		var dist: float = diff.length()
+		if dist >= SEPARATION_RADIUS:
+			continue
+		if dist < 0.001:
+			# Полностью совпали — расталкиваем в случайную сторону.
+			diff = Vector2.RIGHT.rotated(randf() * TAU)
+			dist = 0.001
+		# Чем ближе сосед, тем сильнее толчок (линейно от 0 на радиусе до 1 в центре).
+		var strength: float = clampf((SEPARATION_RADIUS - dist) / SEPARATION_RADIUS, 0.0, 1.0)
+		push += diff.normalized() * SEPARATION_FORCE * strength
+	if push.length() > SEPARATION_FORCE:
+		push = push.normalized() * SEPARATION_FORCE
+	return _separation_velocity.lerp(push, clampf(SEPARATION_SMOOTHING * delta, 0.0, 1.0))
 
 
 ## Покачивание при ходьбе (sin * 0.12), плавный возврат на месте и разворот по X.

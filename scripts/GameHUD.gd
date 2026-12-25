@@ -71,19 +71,28 @@ const AD_BUTTON_SIZE: Vector2 = Vector2(147.0, 36.0)
 const AD_BUTTON_FONT_SIZE: int = 13
 const AD_BUTTON_MARGIN_H: float = 8.0
 const AD_BUTTON_MARGIN_V: float = 4.0
-## Компактная кнопка Mute в правом верхнем углу (иконка меняется по состоянию звука).
-const MUTE_BUTTON_SIZE: Vector2 = Vector2(38.0, 28.0)
-const MUTE_BUTTON_FONT_SIZE: int = 16
-const MUTE_BUTTON_MARGIN_H: float = 6.0
-const MUTE_BUTTON_MARGIN_V: float = 2.0
+## Парный блок кнопок в правом верхнем углу (звук 🔊 и пауза ||): единые размер,
+## шрифт, отступы и StyleBoxFlat, чтобы обе кнопки выглядели как одна пара.
+const TOP_RIGHT_BUTTON_SIZE: Vector2 = Vector2(38.0, 28.0)
+const TOP_RIGHT_BUTTON_FONT_SIZE: int = 16
+const TOP_RIGHT_BUTTON_MARGIN_H: float = 6.0
+const TOP_RIGHT_BUTTON_MARGIN_V: float = 2.0
+const TOP_RIGHT_BUTTON_GAP: int = 6
+## Дополнительный отступ блока TopRightButtons от правого края экрана (px),
+## чтобы кнопка паузы «||» не прижималась к самой границе и не обрезалась.
+const TOP_RIGHT_EXTRA_MARGIN: float = 12.0
 const MUTE_ICON_ON: String = "🔊"
 const MUTE_ICON_OFF: String = "🔇"
-## Компактная кнопка паузы «||» рядом с кнопкой звука в правом верхнем углу.
 const PAUSE_BUTTON_TEXT: String = "||"
-const PAUSE_BUTTON_SIZE: Vector2 = Vector2(38.0, 28.0)
-const PAUSE_BUTTON_FONT_SIZE: int = 16
-const PAUSE_BUTTON_MARGIN_H: float = 6.0
-const PAUSE_BUTTON_MARGIN_V: float = 2.0
+## Алиасы прежних констант (значения совпадают с парными кнопками правого угла).
+const MUTE_BUTTON_SIZE: Vector2 = TOP_RIGHT_BUTTON_SIZE
+const MUTE_BUTTON_FONT_SIZE: int = TOP_RIGHT_BUTTON_FONT_SIZE
+const MUTE_BUTTON_MARGIN_H: float = TOP_RIGHT_BUTTON_MARGIN_H
+const MUTE_BUTTON_MARGIN_V: float = TOP_RIGHT_BUTTON_MARGIN_V
+const PAUSE_BUTTON_SIZE: Vector2 = TOP_RIGHT_BUTTON_SIZE
+const PAUSE_BUTTON_FONT_SIZE: int = TOP_RIGHT_BUTTON_FONT_SIZE
+const PAUSE_BUTTON_MARGIN_H: float = TOP_RIGHT_BUTTON_MARGIN_H
+const PAUSE_BUTTON_MARGIN_V: float = TOP_RIGHT_BUTTON_MARGIN_V
 ## Окно паузы (StyleBoxFlat): затемнение, панель и 3 кнопки.
 const PAUSE_MENU_TITLE: String = "ПАУЗА"
 const PAUSE_MENU_DIM_COLOR: Color = Color(0.02, 0.03, 0.05, 0.72)
@@ -97,6 +106,20 @@ const PAUSE_MENU_BUTTON_FONT_SIZE: int = 18
 const PAUSE_MENU_CONTINUE_TEXT: String = "Продолжить"
 const PAUSE_MENU_RESTART_TEXT: String = "Перезапустить"
 const PAUSE_MENU_MAIN_MENU_TEXT: String = "В главное меню"
+## Строка громкости в окне паузы: подпись, ползунок 0..1, шаг и значение по умолчанию.
+const PAUSE_MENU_VOLUME_LABEL_TEXT: String = "Громкость:"
+const PAUSE_MENU_VOLUME_MIN: float = 0.0
+const PAUSE_MENU_VOLUME_MAX: float = 1.0
+const PAUSE_MENU_VOLUME_STEP: float = 0.05
+const PAUSE_MENU_VOLUME_DEFAULT: float = 1.0
+const PAUSE_MENU_VOLUME_SLIDER_WIDTH: float = 180.0
+## Ниже этого значения ползунка шина Master глушится (тишина).
+const PAUSE_MENU_VOLUME_MUTE_THRESHOLD: float = 0.01
+## Кнопка рывка (мобильная): подпись, текст перезарядки, размер и шрифт.
+const DASH_BUTTON_TEXT: String = "⚡ Рывок [Shift]"
+const DASH_BUTTON_COOLDOWN_TEXT: String = "Рывок: %.1fс"
+const DASH_BUTTON_SIZE: Vector2 = Vector2(150.0, 40.0)
+const DASH_BUTTON_FONT_SIZE: int = 12
 ## Полоса здоровья Костра: ярко-оранжевая заливка с тёмной окантовкой.
 const HP_BAR_BG_COLOR: Color = Color(0.08, 0.09, 0.11, 0.95)
 const HP_BAR_BORDER_COLOR: Color = Color(0.0, 0.0, 0.0, 0.9)
@@ -156,6 +179,25 @@ const BOSS_WARNING_FADE_OUT: float = 0.35
 const BOSS_WARNING_BG_COLOR: Color = Color(0.52, 0.05, 0.05, 0.94)
 const BOSS_WARNING_BORDER_COLOR: Color = Color(1.0, 0.25, 0.2, 1.0)
 const BOSS_WARNING_TEXT_COLOR: Color = Color(1.0, 0.92, 0.85)
+## Фиолетовая плашка предупреждения о Некроманте (заменяет Громилу с 10-й волны).
+const NECROMANCER_WARNING_TEXT: String = "⚠ ОСТОРОЖНО: НЕКРОМАНТ!"
+const NECROMANCER_WARNING_BG_COLOR: Color = Color(0.24, 0.08, 0.38, 0.94)
+const NECROMANCER_WARNING_BORDER_COLOR: Color = Color(0.80, 0.50, 1.0, 1.0)
+const NECROMANCER_WARNING_TEXT_COLOR: Color = Color(0.97, 0.90, 1.0)
+## Золотая плашка «Идеальная оборона»: ночь прошла без единого урона по Костру.
+const PERFECT_DEFENSE_TEXT_FORMAT: String = "★ ИДЕАЛЬНАЯ ОБОРОНА! +%d ⚙"
+const PERFECT_DEFENSE_FONT_SIZE: int = 30
+const PERFECT_DEFENSE_HOLD_TIME: float = 2.6
+const PERFECT_DEFENSE_FADE_IN: float = 0.15
+const PERFECT_DEFENSE_FADE_OUT: float = 0.35
+const PERFECT_DEFENSE_BG_COLOR: Color = Color(0.30, 0.22, 0.04, 0.95)
+const PERFECT_DEFENSE_BORDER_COLOR: Color = Color(1.0, 0.85, 0.30, 1.0)
+const PERFECT_DEFENSE_TEXT_COLOR: Color = Color(1.0, 0.95, 0.72)
+## Смещение плашки вверх от центра экрана (на 80 px выше прежней позиции,
+## чтобы не накладывалась на плашку «Волна зачищена!»).
+const PERFECT_DEFENSE_TOP_OFFSET: float = -232.0
+## Задержка показа после сигнала perfect_defense (сек), чтобы плашки не совпадали.
+const PERFECT_DEFENSE_SHOW_DELAY: float = 1.3
 
 ## Ночной счётчик врагов (под верхней панелью, виден только в фазе NIGHT).
 const ENEMIES_GROUP: String = "enemies"
@@ -234,6 +276,10 @@ var _phase_label: Label = null
 var _timer_label: Label = null
 var _hp_bar: ProgressBar = null
 var _grenade_button: Button = null
+var _dash_button: Button = null
+var _dash_progress: ProgressBar = null
+## Текущее визуальное состояние полосы рывка (true — рывок готов, зелёная заливка).
+var _dash_ready_visual: bool = false
 var _ad_button: Button = null
 var _mute_button: Button = null
 var _pause_button: Button = null
@@ -296,6 +342,12 @@ var _modifier_banner: PanelContainer = null
 var _modifier_banner_tween: Tween = null
 var _modifier_banner_title: Label = null
 var _modifier_banner_desc: Label = null
+## Золотая плашка «Идеальная оборона» и её Tween.
+var _perfect_banner: PanelContainer = null
+var _perfect_banner_tween: Tween = null
+## Стиль и подпись плашки босса (перекрашиваются под Некроманта / Громилу).
+var _boss_banner_style: StyleBoxFlat = null
+var _boss_banner_label: Label = null
 
 
 func _ready() -> void:
@@ -316,6 +368,7 @@ func _ready() -> void:
 	_build_boss_banner()
 	_build_wave_cleared_banner()
 	_build_modifier_banner()
+	_build_perfect_defense_banner()
 	_build_pause_menu()
 
 	GameManager.resources_changed.connect(_on_resources_changed)
@@ -325,6 +378,8 @@ func _ready() -> void:
 	DayNightManager.dusk_started.connect(_on_phase_started)
 	DayNightManager.night_started.connect(_on_phase_started)
 	DayNightManager.wave_cleared.connect(_on_wave_cleared)
+	if not DayNightManager.perfect_defense.is_connected(_on_perfect_defense):
+		DayNightManager.perfect_defense.connect(_on_perfect_defense)
 	if not YandexSDK.ad_finished.is_connected(_on_ad_finished):
 		YandexSDK.ad_finished.connect(_on_ad_finished)
 
@@ -348,6 +403,7 @@ func _process(delta: float) -> void:
 		return
 	_try_bind_campfire()
 	_refresh_grenade_button()
+	_refresh_dash_button()
 	_refresh_fuel_button()
 	_refresh_low_hp_vignette(delta)
 	_refresh_night_counter()
@@ -411,17 +467,7 @@ func _on_ad_finished(_rewarded: bool) -> void:
 func _is_blocking_ui_open() -> bool:
 	if _pause_open:
 		return true
-	var scene: Node = get_tree().current_scene
-	if scene == null:
-		return false
-	for child in scene.get_children():
-		if child is MainMenuUI and (child as MainMenuUI).visible:
-			return true
-		if child is UpgradeCardUI and (child as UpgradeCardUI).is_offer_visible():
-			return true
-		if child is GameOverUI and (child as GameOverUI).visible:
-			return true
-	return false
+	return _is_external_blocking_ui_open()
 
 
 # --- Построение интерфейса ------------------------------------------------
@@ -492,23 +538,43 @@ func _build_top_bar() -> void:
 	_hp_bar.add_theme_stylebox_override("fill", _make_hp_bar_fill())
 	bar.add_child(_hp_bar)
 
-	_mute_button = _make_button(MUTE_ICON_ON)
-	_mute_button.name = "MuteButton"
-	_mute_button.custom_minimum_size = MUTE_BUTTON_SIZE
-	_mute_button.add_theme_font_size_override("font_size", MUTE_BUTTON_FONT_SIZE)
-	_mute_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	_apply_hud_button_style(_mute_button, MUTE_BUTTON_MARGIN_H, MUTE_BUTTON_MARGIN_V)
-	_mute_button.pressed.connect(_on_mute_pressed)
-	bar.add_child(_mute_button)
+	# Парный блок в правом верхнем углу: кнопки звука и паузы одинакового
+	# размера, высоты и стиля стоят вплотную друг к другу.
+	var top_right: HBoxContainer = HBoxContainer.new()
+	top_right.name = "TopRightButtons"
+	top_right.add_theme_constant_override("separation", TOP_RIGHT_BUTTON_GAP)
+	top_right.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	top_right.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bar.add_child(top_right)
 
-	_pause_button = _make_button(PAUSE_BUTTON_TEXT)
-	_pause_button.name = "PauseButton"
-	_pause_button.custom_minimum_size = PAUSE_BUTTON_SIZE
-	_pause_button.add_theme_font_size_override("font_size", PAUSE_BUTTON_FONT_SIZE)
-	_pause_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	_apply_hud_button_style(_pause_button, PAUSE_BUTTON_MARGIN_H, PAUSE_BUTTON_MARGIN_V)
+	_mute_button = _make_top_right_button(MUTE_ICON_ON, "MuteButton")
+	_mute_button.pressed.connect(_on_mute_pressed)
+	top_right.add_child(_mute_button)
+
+	_pause_button = _make_top_right_button(PAUSE_BUTTON_TEXT, "PauseButton")
 	_pause_button.pressed.connect(_on_pause_pressed)
-	bar.add_child(_pause_button)
+	top_right.add_child(_pause_button)
+
+	# Дополнительный правый отступ блока TopRightButtons от края экрана,
+	# чтобы кнопка паузы «||» не прижималась к самой границе и не обрезалась.
+	var top_right_margin: Control = Control.new()
+	top_right_margin.name = "TopRightMargin"
+	top_right_margin.custom_minimum_size = Vector2(TOP_RIGHT_EXTRA_MARGIN, 0.0)
+	top_right_margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bar.add_child(top_right_margin)
+
+
+## Парная кнопка правого верхнего угла (звук / пауза): одинаковые размер, шрифт,
+## отступы и общий StyleBoxFlat — кнопки визуально не отличаются по габаритам.
+func _make_top_right_button(text: String, node_name: String) -> Button:
+	var button: Button = _make_button(text)
+	button.name = node_name
+	button.custom_minimum_size = TOP_RIGHT_BUTTON_SIZE
+	button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	button.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	button.add_theme_font_size_override("font_size", TOP_RIGHT_BUTTON_FONT_SIZE)
+	_apply_hud_button_style(button, TOP_RIGHT_BUTTON_MARGIN_H, TOP_RIGHT_BUTTON_MARGIN_V)
+	return button
 
 
 ## Группа «иконка ресурса + счётчик» для верхней панели.
@@ -587,6 +653,19 @@ func _build_action_buttons() -> void:
 	_grenade_progress = _make_grenade_progress_bar()
 	_grenade_button.add_child(_grenade_progress)
 	box.add_child(_grenade_button)
+
+	# Компактная кнопка рывка (для мобильных устройств) рядом с гранатой.
+	_dash_button = _make_button(DASH_BUTTON_TEXT)
+	_dash_button.name = "DashButton"
+	_dash_button.custom_minimum_size = DASH_BUTTON_SIZE
+	_dash_button.add_theme_font_size_override("font_size", DASH_BUTTON_FONT_SIZE)
+	_dash_button.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_apply_hud_button_style(_dash_button, GRENADE_BAR_MARGIN_H, 4.0)
+	_dash_progress = _make_grenade_progress_bar()
+	_dash_progress.name = "CooldownBar"
+	_dash_button.add_child(_dash_progress)
+	_dash_button.pressed.connect(_on_dash_pressed)
+	box.add_child(_dash_button)
 
 	_ad_button = _make_button(AD_BUTTON_TEXT)
 	_ad_button.custom_minimum_size = AD_BUTTON_SIZE
@@ -709,26 +788,26 @@ func _build_boss_banner() -> void:
 	_boss_banner.offset_right = 0.0
 	_boss_banner.offset_bottom = 0.0
 	_boss_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var style: StyleBoxFlat = StyleBoxFlat.new()
-	style.bg_color = BOSS_WARNING_BG_COLOR
-	style.border_color = BOSS_WARNING_BORDER_COLOR
-	style.set_border_width_all(3)
-	style.set_corner_radius_all(12)
-	style.content_margin_left = 26.0
-	style.content_margin_right = 26.0
-	style.content_margin_top = 14.0
-	style.content_margin_bottom = 14.0
-	_boss_banner.add_theme_stylebox_override("panel", style)
-	var label: Label = Label.new()
-	label.name = "Label"
-	label.text = BOSS_WARNING_TEXT
-	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	label.add_theme_font_size_override("font_size", BOSS_WARNING_FONT_SIZE)
-	label.add_theme_color_override("font_color", BOSS_WARNING_TEXT_COLOR)
-	label.add_theme_color_override("font_outline_color", Color(0.0, 0.0, 0.0, 0.95))
-	label.add_theme_constant_override("outline_size", 6)
-	_boss_banner.add_child(label)
+	_boss_banner_style = StyleBoxFlat.new()
+	_boss_banner_style.bg_color = BOSS_WARNING_BG_COLOR
+	_boss_banner_style.border_color = BOSS_WARNING_BORDER_COLOR
+	_boss_banner_style.set_border_width_all(3)
+	_boss_banner_style.set_corner_radius_all(12)
+	_boss_banner_style.content_margin_left = 26.0
+	_boss_banner_style.content_margin_right = 26.0
+	_boss_banner_style.content_margin_top = 14.0
+	_boss_banner_style.content_margin_bottom = 14.0
+	_boss_banner.add_theme_stylebox_override("panel", _boss_banner_style)
+	_boss_banner_label = Label.new()
+	_boss_banner_label.name = "Label"
+	_boss_banner_label.text = BOSS_WARNING_TEXT
+	_boss_banner_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_boss_banner_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_boss_banner_label.add_theme_font_size_override("font_size", BOSS_WARNING_FONT_SIZE)
+	_boss_banner_label.add_theme_color_override("font_color", BOSS_WARNING_TEXT_COLOR)
+	_boss_banner_label.add_theme_color_override("font_outline_color", Color(0.0, 0.0, 0.0, 0.95))
+	_boss_banner_label.add_theme_constant_override("outline_size", 6)
+	_boss_banner.add_child(_boss_banner_label)
 	_boss_banner.visible = false
 	_boss_banner.modulate.a = 0.0
 	add_child(_boss_banner)
@@ -1011,6 +1090,9 @@ func _build_pause_menu() -> void:
 	title.add_theme_constant_override("outline_size", 5)
 	box.add_child(title)
 
+	# Строка «Громкость:» + ползунок общей громкости (шина Master).
+	box.add_child(_make_pause_volume_row())
+
 	var continue_button: Button = _make_pause_menu_button(PAUSE_MENU_CONTINUE_TEXT)
 	continue_button.pressed.connect(_on_pause_continue_pressed)
 	box.add_child(continue_button)
@@ -1022,6 +1104,40 @@ func _build_pause_menu() -> void:
 	var menu_button: Button = _make_pause_menu_button(PAUSE_MENU_MAIN_MENU_TEXT)
 	menu_button.pressed.connect(_on_pause_menu_pressed)
 	box.add_child(menu_button)
+
+
+## Строка громкости в окне паузы: подпись «Громкость:» и ползунок HSlider 0..1.
+func _make_pause_volume_row() -> HBoxContainer:
+	var row: HBoxContainer = HBoxContainer.new()
+	row.name = "VolumeRow"
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 10)
+	var label: Label = Label.new()
+	label.text = PAUSE_MENU_VOLUME_LABEL_TEXT
+	label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	label.add_theme_font_size_override("font_size", 16)
+	label.add_theme_color_override("font_color", BUTTON_TEXT_COLOR)
+	row.add_child(label)
+	var slider: HSlider = HSlider.new()
+	slider.name = "VolumeSlider"
+	slider.min_value = PAUSE_MENU_VOLUME_MIN
+	slider.max_value = PAUSE_MENU_VOLUME_MAX
+	slider.step = PAUSE_MENU_VOLUME_STEP
+	slider.value = PAUSE_MENU_VOLUME_DEFAULT
+	slider.custom_minimum_size = Vector2(PAUSE_MENU_VOLUME_SLIDER_WIDTH, 24.0)
+	slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	slider.focus_mode = Control.FOCUS_NONE
+	slider.value_changed.connect(_on_volume_changed)
+	row.add_child(slider)
+	return row
+
+
+## Ползунок громкости: линейное значение 0..1 -> dB шины Master (0 — тишина).
+func _on_volume_changed(value: float) -> void:
+	var clamped: float = clampf(value, 0.0, 1.0)
+	# linear_to_db(0) = -inf, поэтому подставляем минимальный безопасный уровень.
+	AudioServer.set_bus_volume_db(0, linear_to_db(maxf(clamped, 0.0001)))
+	AudioServer.set_bus_mute(0, clamped <= PAUSE_MENU_VOLUME_MUTE_THRESHOLD)
 
 
 ## Стиль панели окна паузы: тёмно-графитовый фон, рамка, скругление и тень.
@@ -1159,12 +1275,18 @@ func _on_fuel_pressed() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if get_tree().paused or _pause_open:
-		return
 	if not (event is InputEventKey):
 		return
 	var key_event: InputEventKey = event as InputEventKey
 	if not key_event.pressed or key_event.echo:
+		return
+	# Esc открывает/закрывает окно паузы (если не открыты карточки улучшений,
+	# экран поражения или главное меню).
+	if key_event.keycode == KEY_ESCAPE or key_event.physical_keycode == KEY_ESCAPE:
+		if _handle_escape_pause():
+			get_viewport().set_input_as_handled()
+		return
+	if get_tree().paused or _pause_open:
 		return
 	if key_event.keycode != KEY_E and key_event.physical_keycode != KEY_E:
 		return
@@ -1172,6 +1294,34 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	_on_fuel_pressed()
 	get_viewport().set_input_as_handled()
+
+
+## Esc: открыть окно паузы или закрыть его («Продолжить»). Возвращает true,
+## если нажатие обработано. Не срабатывает поверх карточек/поражения/меню.
+func _handle_escape_pause() -> bool:
+	if _is_external_blocking_ui_open():
+		return false
+	if _pause_open:
+		_on_pause_continue_pressed()
+	else:
+		_on_pause_pressed()
+	return true
+
+
+## Открыт ли внешний блокирующий экран (главное меню, карточки улучшений,
+## экран поражения) — без учёта самого окна паузы.
+func _is_external_blocking_ui_open() -> bool:
+	var scene: Node = get_tree().current_scene
+	if scene == null:
+		return false
+	for child in scene.get_children():
+		if child is MainMenuUI and (child as MainMenuUI).visible:
+			return true
+		if child is UpgradeCardUI and (child as UpgradeCardUI).is_offer_visible():
+			return true
+		if child is GameOverUI and (child as GameOverUI).visible:
+			return true
+	return false
 
 
 ## Каждый кадр ищет активные LootCrate / RescuableSurvivor и для тех, что вне
@@ -1590,6 +1740,8 @@ func _try_bind_wave_spawner() -> void:
 	_wave_spawner_bound = true
 	if not spawner.boss_spawned.is_connected(_on_boss_spawned):
 		spawner.boss_spawned.connect(_on_boss_spawned)
+	if not spawner.necromancer_spawned.is_connected(_on_necromancer_spawned):
+		spawner.necromancer_spawned.connect(_on_necromancer_spawned)
 
 
 ## Плашка «Волна зачищена!» по центру экрана (чуть выше центра, скрыта по умолчанию).
@@ -1656,8 +1808,24 @@ func _hide_wave_cleared_banner() -> void:
 
 ## Босс-громила появился: показываем красную плашку по центру на 3 секунды.
 func _on_boss_spawned() -> void:
+	_show_boss_warning(BOSS_WARNING_TEXT, BOSS_WARNING_BG_COLOR, BOSS_WARNING_BORDER_COLOR, BOSS_WARNING_TEXT_COLOR)
+
+
+## Некромант появился (с 10-й волны вместо Громилы): фиолетовая плашка.
+func _on_necromancer_spawned() -> void:
+	_show_boss_warning(NECROMANCER_WARNING_TEXT, NECROMANCER_WARNING_BG_COLOR, NECROMANCER_WARNING_BORDER_COLOR, NECROMANCER_WARNING_TEXT_COLOR)
+
+
+## Показывает плашку-предупреждение о боссе с заданными текстом и цветами.
+func _show_boss_warning(text: String, bg_color: Color, border_color: Color, text_color: Color) -> void:
 	if _boss_banner == null:
 		return
+	if _boss_banner_style != null:
+		_boss_banner_style.bg_color = bg_color
+		_boss_banner_style.border_color = border_color
+	if _boss_banner_label != null:
+		_boss_banner_label.text = text
+		_boss_banner_label.add_theme_color_override("font_color", text_color)
 	if _boss_banner_tween != null and _boss_banner_tween.is_valid():
 		_boss_banner_tween.kill()
 	_boss_banner.visible = true
@@ -1667,6 +1835,71 @@ func _on_boss_spawned() -> void:
 	_boss_banner_tween.tween_interval(BOSS_WARNING_HOLD_TIME)
 	_boss_banner_tween.tween_property(_boss_banner, "modulate:a", 0.0, BOSS_WARNING_FADE_OUT)
 	_boss_banner_tween.tween_callback(_hide_boss_banner)
+
+
+## Золотая плашка «Идеальная оборона» (скрыта по умолчанию), чуть выше центра.
+func _build_perfect_defense_banner() -> void:
+	if _perfect_banner != null:
+		return
+	_perfect_banner = PanelContainer.new()
+	_perfect_banner.name = "PerfectDefenseBanner"
+	_perfect_banner.anchor_left = 0.5
+	_perfect_banner.anchor_top = 0.5
+	_perfect_banner.anchor_right = 0.5
+	_perfect_banner.anchor_bottom = 0.5
+	_perfect_banner.offset_left = 0.0
+	_perfect_banner.offset_right = 0.0
+	_perfect_banner.offset_top = PERFECT_DEFENSE_TOP_OFFSET
+	_perfect_banner.offset_bottom = PERFECT_DEFENSE_TOP_OFFSET
+	_perfect_banner.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_perfect_banner.grow_vertical = Control.GROW_DIRECTION_BOTH
+	_perfect_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var style: StyleBoxFlat = StyleBoxFlat.new()
+	style.bg_color = PERFECT_DEFENSE_BG_COLOR
+	style.border_color = PERFECT_DEFENSE_BORDER_COLOR
+	style.set_border_width_all(3)
+	style.set_corner_radius_all(12)
+	style.content_margin_left = 24.0
+	style.content_margin_right = 24.0
+	style.content_margin_top = 10.0
+	style.content_margin_bottom = 10.0
+	_perfect_banner.add_theme_stylebox_override("panel", style)
+	var label: Label = Label.new()
+	label.name = "Label"
+	label.text = PERFECT_DEFENSE_TEXT_FORMAT % DayNightManager.PERFECT_DEFENSE_GEAR_REWARD
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	label.add_theme_font_size_override("font_size", PERFECT_DEFENSE_FONT_SIZE)
+	label.add_theme_color_override("font_color", PERFECT_DEFENSE_TEXT_COLOR)
+	label.add_theme_color_override("font_outline_color", Color(0.0, 0.0, 0.0, 0.95))
+	label.add_theme_constant_override("outline_size", 5)
+	_perfect_banner.add_child(label)
+	_perfect_banner.visible = false
+	_perfect_banner.modulate.a = 0.0
+	add_child(_perfect_banner)
+
+
+## Рассвет после ночи без единого урона по Костру: золотая плашка на 2.6 сек.
+## Показ отложен на PERFECT_DEFENSE_SHOW_DELAY (1.3 с), чтобы плашка не
+## накладывалась на «Волна зачищена!» при досрочном завершении волны.
+func _on_perfect_defense(_wave: int) -> void:
+	if _perfect_banner == null:
+		return
+	if _perfect_banner_tween != null and _perfect_banner_tween.is_valid():
+		_perfect_banner_tween.kill()
+	_perfect_banner.visible = true
+	_perfect_banner.modulate.a = 0.0
+	_perfect_banner_tween = create_tween()
+	_perfect_banner_tween.tween_interval(PERFECT_DEFENSE_SHOW_DELAY)
+	_perfect_banner_tween.tween_property(_perfect_banner, "modulate:a", 1.0, PERFECT_DEFENSE_FADE_IN)
+	_perfect_banner_tween.tween_interval(PERFECT_DEFENSE_HOLD_TIME)
+	_perfect_banner_tween.tween_property(_perfect_banner, "modulate:a", 0.0, PERFECT_DEFENSE_FADE_OUT)
+	_perfect_banner_tween.tween_callback(_hide_perfect_banner)
+
+
+func _hide_perfect_banner() -> void:
+	if _perfect_banner != null:
+		_perfect_banner.visible = false
 
 
 ## Скрывает плашку предупреждения после показа.
@@ -1705,6 +1938,47 @@ func _refresh_grenade_progress(cooldown: float) -> void:
 		var style: StyleBoxFlat = _grenade_bar_fill_ready if is_ready else _grenade_bar_fill_charging
 		if style != null:
 			_grenade_progress.add_theme_stylebox_override("fill", style)
+
+
+## Кнопка рывка: подпись с обратным отсчётом перезарядки (3.0 с) и полоса прогресса.
+func _refresh_dash_button() -> void:
+	if _dash_button == null:
+		return
+	var player: Player = _resolve_player()
+	if player == null:
+		_dash_button.disabled = true
+		_dash_button.text = DASH_BUTTON_TEXT
+		_refresh_dash_progress(0.0)
+		return
+	var cooldown: float = player.get_dash_cooldown_left()
+	_dash_button.disabled = cooldown > 0.0 or player.is_dead
+	if cooldown > 0.0:
+		_dash_button.text = DASH_BUTTON_COOLDOWN_TEXT % cooldown
+	else:
+		_dash_button.text = DASH_BUTTON_TEXT
+	_refresh_dash_progress(cooldown)
+
+
+## Полоса перезарядки рывка: янтарная во время перезарядки, зелёная — когда готов.
+func _refresh_dash_progress(cooldown: float) -> void:
+	if _dash_progress == null:
+		return
+	var total: float = maxf(Player.DASH_COOLDOWN, 0.01)
+	var ready_ratio: float = 1.0 - clampf(cooldown / total, 0.0, 1.0)
+	_dash_progress.value = ready_ratio
+	var is_ready: bool = cooldown <= 0.0
+	if is_ready != _dash_ready_visual:
+		_dash_ready_visual = is_ready
+		var style: StyleBoxFlat = _grenade_bar_fill_ready if is_ready else _grenade_bar_fill_charging
+		if style != null:
+			_dash_progress.add_theme_stylebox_override("fill", style)
+
+
+## Кнопка «⚡ Рывок»: активный рывок игрока (try_dash).
+func _on_dash_pressed() -> void:
+	var player: Player = _resolve_player()
+	if player != null:
+		player.try_dash()
 
 
 # --- Обработчики данных и кнопок ------------------------------------------

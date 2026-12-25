@@ -29,6 +29,10 @@ const STATS: Dictionary = {
 	"runner": [20.0, 90.0, 8.0, 22.0],
 	"spitter": [25.0, 45.0, 7.0, 180.0],
 	"brute": [180.0, 32.0, 40.0, 26.0],
+	# Золотой носильщик: быстрый, не атакует, живёт GOLDEN_ESCAPE_TIME сек.
+	"golden": [55.0, 125.0, 0.0, 0.0],
+	# Некромант: с 10-й ночи заменяет Громилу, призывает раннеров.
+	"necromancer": [220.0, 30.0, 25.0, 26.0],
 }
 
 ## Визуальный масштаб по типу: масштабирует спрайт и радиус коллизии зомби.
@@ -37,13 +41,18 @@ const TYPE_SCALE: Dictionary = {
 	"runner": 0.85,
 	"spitter": 1.0,
 	"brute": 1.65,
+	"golden": 0.9,
+	"necromancer": 1.4,
 }
-## Оттенок спрайта по типу: runner — оранжевый, spitter — ядовито-зелёный, brute — тёмно-красный.
+## Оттенок спрайта по типу: runner — оранжевый, spitter — ядовито-зелёный, brute — тёмно-красный,
+## golden — золотой, necromancer — фиолетовый.
 const TYPE_TINT: Dictionary = {
 	"walker": Color(0.45, 0.7, 0.4, 1.0),
 	"runner": Color(1.0, 0.6, 0.25, 1.0),
 	"spitter": Color(0.45, 1.0, 0.35, 1.0),
 	"brute": Color(0.65, 0.2, 0.2, 1.0),
+	"golden": Color(1.0, 0.84, 0.22, 1.0),
+	"necromancer": Color(0.62, 0.30, 0.92, 1.0),
 }
 const DEFAULT_TINT: Color = Color(0.45, 0.7, 0.4, 1.0)
 
@@ -69,6 +78,30 @@ const GEAR_AMOUNT_NORMAL: int = 1
 const GEAR_AMOUNT_BRUTE: int = 15
 ## «Густой туман» (ночной модификатор): множитель шестерёнок с зомби.
 const FOG_GEAR_MULTIPLIER: int = 2
+
+## Золотой носильщик (golden): несётся через карту мимо лагеря, не атакует Костёр
+## и через GOLDEN_ESCAPE_TIME сек исчезает. За убийство — GOLDEN_GEARS шестерёнок
+## (всегда) и ресурсный ящик LootCrate на месте гибели.
+const GOLDEN_ESCAPE_TIME: float = 10.0
+const GOLDEN_GEARS: int = 8
+## Разброс направления рывка относительно линии на Костёр, рад (±0.3 ≈ ±17°).
+const GOLDEN_DIRECTION_SPREAD: float = 0.3
+const GOLDEN_LOOT_CRATE_PATH: String = "res://scenes/LootCrate.tscn"
+const GOLDEN_CRATE_OFFSET: Vector2 = Vector2(0.0, 4.0)
+const GOLDEN_ESCAPE_TEXT: String = "Ускользнул!"
+const GOLDEN_ESCAPE_TEXT_COLOR: Color = Color(1.0, 0.84, 0.22)
+const GOLDEN_LOOT_TEXT: String = "ЗОЛОТОЙ! +%d ⚙"
+const GOLDEN_LOOT_TEXT_COLOR: Color = Color(1.0, 0.88, 0.30)
+
+## Некромант (necromancer): раз в NECROMANCER_SUMMON_INTERVAL сек призывает
+## NECROMANCER_SUMMON_COUNT раннеров рядом с собой (через WaveSpawner.spawn_summon).
+const WAVE_SPAWNER_GROUP: String = "wave_spawner"
+const NECROMANCER_SUMMON_INTERVAL: float = 6.0
+const NECROMANCER_SUMMON_COUNT: int = 2
+const NECROMANCER_SUMMON_TYPE: String = "runner"
+const NECROMANCER_SUMMON_RADIUS: float = 40.0
+const NECROMANCER_SUMMON_TEXT: String = "Призыв!"
+const NECROMANCER_SUMMON_TEXT_COLOR: Color = Color(0.80, 0.55, 1.0)
 
 ## «Зажигательные патроны»: горение 3 сек, 5 урона раз в секунду, оранжевый оттенок.
 const BURN_DURATION_TICKS: float = 3.0
@@ -135,8 +168,8 @@ const EYE_SIZE: Vector2 = Vector2(2.0, 2.0)
 const EYE_LEFT_POSITION: Vector2 = Vector2(-3.0, -9.0)
 const EYE_RIGHT_POSITION: Vector2 = Vector2(1.0, -9.0)
 
-## Тип зомби. Значения: "walker" | "runner" | "spitter" | "brute".
-@export_enum("walker", "runner", "spitter", "brute") var zombie_type: String = "walker"
+## Тип зомби. Значения: "walker" | "runner" | "spitter" | "brute" | "golden" | "necromancer".
+@export_enum("walker", "runner", "spitter", "brute", "golden", "necromancer") var zombie_type: String = "walker"
 ## Режим охранника дневного ящика (включается set_guard_mode).
 var is_guard: bool = false
 
@@ -188,6 +221,12 @@ var _base_tint: Color = DEFAULT_TINT
 ## Горение от «Зажигательных патронов»: остаток тиков (сек) и таймер следующего тика.
 var _burn_ticks_left: float = 0.0
 var _burn_tick_left: float = 0.0
+## Золотой носильщик: направление рывка, флаг инициализации и остаток до побега, сек.
+var _golden_dir: Vector2 = Vector2.RIGHT
+var _golden_dir_ready: bool = false
+var _golden_escape_left: float = 0.0
+## Некромант: таймер призыва раннеров.
+var _summon_timer: Timer = null
 
 
 func _ready() -> void:
@@ -215,6 +254,11 @@ func _physics_process(delta: float) -> void:
 		return
 	_update_burn(delta)
 	if _is_dead:
+		return
+	# Золотой носильщик бежит через карту мимо лагеря и никого не атакует.
+	if zombie_type == "golden":
+		_process_golden(delta)
+		_update_walk_sway(delta)
 		return
 	if is_guard:
 		_process_guard()
@@ -551,8 +595,16 @@ func _apply_stats() -> void:
 	if DayNightManager.has_night_modifier(DayNightManager.NIGHT_MODIFIER_BLOOD_MOON):
 		speed *= BLOOD_MOON_SPEED_MULTIPLIER
 	attack_range = base_range
-	# Визуал и коллизия зависят от типа (walker/runner/spitter/brute).
+	# Визуал и коллизия зависят от типа (walker/runner/spitter/brute/golden/necromancer).
 	_apply_type_visuals()
+	if zombie_type == "golden":
+		_golden_escape_left = GOLDEN_ESCAPE_TIME
+		_golden_dir_ready = false
+	elif zombie_type == "necromancer":
+		# Некромант начинает призыв раннеров каждые NECROMANCER_SUMMON_INTERVAL сек.
+		var timer: Timer = _setup_summon_timer()
+		if timer.is_stopped():
+			timer.start()
 	current_hp = max_hp
 	hp_changed.emit(current_hp, max_hp)
 
@@ -634,6 +686,8 @@ func _die() -> void:
 	GameManager.record_zombie_kill()
 	if _attack_timer != null:
 		_attack_timer.stop()
+	if _summon_timer != null:
+		_summon_timer.stop()
 	# Снимаем коллизию и физику: труп не мешает и не считается целью.
 	collision_layer = 0
 	collision_mask = 0
@@ -762,6 +816,9 @@ func _make_death_mark_rect(node_name: String, rect_position: Vector2, rect_size:
 ## Спавнит физические шестерёнки на земле: 20% шанс за обычного зомби,
 ## 100% за brute. Шестерёнка притягивается магнитом к игроку (GearPickup).
 func _award_gears() -> void:
+	if zombie_type == "golden":
+		_award_golden_loot()
+		return
 	var is_brute: bool = zombie_type == "brute"
 	if not is_brute and randf() > GEAR_CHANCE:
 		return
@@ -775,6 +832,133 @@ func _award_gears() -> void:
 	else:
 		# Подстраховка, если зомби вне дерева: начисляем сразу.
 		GameManager.add_resource(GameManager.RES_GEARS, amount)
+
+
+# --- Золотой носильщик (golden) ----------------------------------------------
+
+## Движение золотого: бежит по прямой через карту мимо лагеря, никого не атакует,
+## скользит вдоль препятствий; по истечении GOLDEN_ESCAPE_TIME исчезает без добычи.
+func _process_golden(delta: float) -> void:
+	if not _golden_dir_ready:
+		_init_golden_direction()
+	_golden_escape_left = maxf(_golden_escape_left - delta, 0.0)
+	if _golden_escape_left <= 0.0:
+		_escape_golden()
+		return
+	velocity = _golden_dir * _effective_speed()
+	move_and_slide()
+	# Упёрся в баррикаду/постройку — подворачиваем направление по нормали
+	# столкновения, чтобы проскочить вдоль стены и не застрять.
+	for i in get_slide_collision_count():
+		var collision: KinematicCollision2D = get_slide_collision(i)
+		var normal: Vector2 = collision.get_normal()
+		if normal.length_squared() <= 0.0001:
+			continue
+		var slid: Vector2 = _golden_dir.slide(normal)
+		if slid.length_squared() > 0.0001:
+			_golden_dir = slid.normalized()
+		else:
+			_golden_dir = normal.rotated(PI * 0.5)
+
+
+## Направление рывка — на Костёр с разбросом ±GOLDEN_DIRECTION_SPREAD, чтобы
+## носильщик пронёсся сквозь карту мимо лагеря, а не врезался в Костёр.
+func _init_golden_direction() -> void:
+	_golden_dir_ready = true
+	var fire: Node2D = _get_campfire()
+	var base: Vector2 = Vector2.RIGHT
+	if fire != null:
+		var to_fire: Vector2 = fire.global_position - global_position
+		if to_fire.length_squared() > 0.0001:
+			base = to_fire.normalized()
+	_golden_dir = base.rotated(randf_range(-GOLDEN_DIRECTION_SPREAD, GOLDEN_DIRECTION_SPREAD))
+
+
+## Побег: золотой исчезает без добычи и не засчитывается как убитый.
+func _escape_golden() -> void:
+	if _is_dead:
+		return
+	_is_dead = true
+	_attack_target = null
+	if _attack_timer != null:
+		_attack_timer.stop()
+	collision_layer = 0
+	collision_mask = 0
+	set_physics_process(false)
+	var parent: Node = get_parent()
+	if parent != null and is_instance_valid(parent) and parent.is_inside_tree():
+		FloatingText.spawn(parent, global_position + Vector2(0.0, DAMAGE_TEXT_OFFSET_Y), GOLDEN_ESCAPE_TEXT, GOLDEN_ESCAPE_TEXT_COLOR)
+	queue_free()
+
+
+## Добыча с золотого: всегда GOLDEN_GEARS шестерёнок (×2 при «Густом тумане»)
+## и ресурсный ящик LootCrate на месте гибели.
+func _award_golden_loot() -> void:
+	var amount: int = GOLDEN_GEARS
+	if DayNightManager.has_night_modifier(DayNightManager.NIGHT_MODIFIER_FOG):
+		amount *= FOG_GEAR_MULTIPLIER
+	var parent: Node = get_parent()
+	if parent != null and is_instance_valid(parent) and parent.is_inside_tree():
+		GearPickup.spawn(parent, global_position, amount)
+		_spawn_golden_crate(parent)
+		FloatingText.spawn(parent, global_position + Vector2(0.0, DAMAGE_TEXT_OFFSET_Y), GOLDEN_LOOT_TEXT % amount, GOLDEN_LOOT_TEXT_COLOR)
+	else:
+		GameManager.add_resource(GameManager.RES_GEARS, amount)
+
+
+## Спавнит ресурсный ящик LootCrate в точке гибели золотого (если сцена доступна).
+func _spawn_golden_crate(parent: Node) -> void:
+	var crate_scene: PackedScene = load(GOLDEN_LOOT_CRATE_PATH) as PackedScene
+	if crate_scene == null:
+		return
+	var crate: Node = crate_scene.instantiate()
+	if crate == null:
+		return
+	parent.add_child(crate)
+	if crate is Node2D:
+		(crate as Node2D).global_position = global_position + GOLDEN_CRATE_OFFSET
+
+
+# --- Некромант (necromancer) -------------------------------------------------
+
+## Возвращает Timer призыва с именем "SummonTimer" (берёт существующий или создаёт).
+func _setup_summon_timer() -> Timer:
+	if _summon_timer != null:
+		return _summon_timer
+	_summon_timer = get_node_or_null("SummonTimer") as Timer
+	if _summon_timer == null:
+		_summon_timer = Timer.new()
+		_summon_timer.name = "SummonTimer"
+		add_child(_summon_timer)
+	_summon_timer.wait_time = NECROMANCER_SUMMON_INTERVAL
+	_summon_timer.one_shot = false
+	_summon_timer.autostart = false
+	if not _summon_timer.timeout.is_connected(_on_summon_tick):
+		_summon_timer.timeout.connect(_on_summon_tick)
+	return _summon_timer
+
+
+## Тик призыва: NECROMANCER_SUMMON_COUNT раннеров появляются вокруг некроманта.
+func _on_summon_tick() -> void:
+	if _is_dead:
+		return
+	for _i in NECROMANCER_SUMMON_COUNT:
+		_summon_runner()
+	var parent: Node = get_parent()
+	if parent != null and is_instance_valid(parent) and parent.is_inside_tree():
+		FloatingText.spawn(parent, global_position + Vector2(0.0, DAMAGE_TEXT_OFFSET_Y * _type_scale), NECROMANCER_SUMMON_TEXT, NECROMANCER_SUMMON_TEXT_COLOR)
+
+
+## Просит WaveSpawner (группа "wave_spawner") создать раннера рядом с некромантом.
+func _summon_runner() -> void:
+	if not is_inside_tree():
+		return
+	var spawner: Node = get_tree().get_first_node_in_group(WAVE_SPAWNER_GROUP)
+	if spawner == null or not spawner.has_method("spawn_summon"):
+		return
+	var angle: float = randf() * TAU
+	var offset: Vector2 = Vector2(cos(angle), sin(angle)) * NECROMANCER_SUMMON_RADIUS
+	spawner.call("spawn_summon", NECROMANCER_SUMMON_TYPE, _wave, global_position + offset)
 
 
 # --- Полоска HP -------------------------------------------------------------

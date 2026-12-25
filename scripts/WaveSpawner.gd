@@ -13,6 +13,8 @@ const CAMPFIRE_GROUP: String = "campfire"
 const WAVE_SPAWNER_GROUP: String = "wave_spawner"
 ## Сигнал о спавне босса-громилы (brute): HUD показывает красную плашку.
 signal boss_spawned
+## Сигнал о спавне Некроманта (necromancer, с 10-й ночи): HUD показывает фиолетовую плашку.
+signal necromancer_spawned
 
 ## Радиус круга спавна от центра лагеря, px (за пределами экрана).
 const SPAWN_RADIUS: float = 650.0
@@ -32,6 +34,10 @@ const RUNNER_UNLOCK_WAVE: int = 3
 const SPITTER_UNLOCK_WAVE: int = 4
 ## Brute появляется каждую N-ю ночь.
 const BRUTE_EVERY_NIGHTS: int = 5
+## С этой ночи Громилу на «боссовых» волнах сменяет Некромант.
+const NECROMANCER_UNLOCK_WAVE: int = 10
+## Шанс, что в волне появится золотой носильщик (golden), 0..1.
+const GOLDEN_CHANCE: float = 0.35
 
 ## Сцена зомби (Zombie.tscn).
 @export var zombie_scene: PackedScene = null
@@ -85,7 +91,12 @@ func _build_wave(wave: int) -> void:
 		var spitter_mult: float = ACID_RAIN_SPITTER_MULTIPLIER if acid_rain else 1.0
 		spitter_count = int(floor(float(total) * SPITTER_RATIO * spitter_mult))
 	var brute_count: int = 1 if wave % BRUTE_EVERY_NIGHTS == 0 else 0
-	var walker_count: int = maxi(total - runner_count - spitter_count - brute_count, 0)
+	# С 10-й ночи на «боссовых» волнах Громилу сменяет Некромант.
+	var necromancer_count: int = 0
+	if brute_count > 0 and wave >= NECROMANCER_UNLOCK_WAVE:
+		brute_count = 0
+		necromancer_count = 1
+	var walker_count: int = maxi(total - runner_count - spitter_count - brute_count - necromancer_count, 0)
 	for _i in walker_count:
 		_spawn_queue.append("walker")
 	for _i in runner_count:
@@ -94,6 +105,11 @@ func _build_wave(wave: int) -> void:
 		_spawn_queue.append("spitter")
 	for _i in brute_count:
 		_spawn_queue.append("brute")
+	for _i in necromancer_count:
+		_spawn_queue.append("necromancer")
+	# Золотой носильщик: 35% шанс на волну, бежит через карту мимо лагеря.
+	if randf() < GOLDEN_CHANCE:
+		_spawn_queue.append("golden")
 	_spawn_queue.shuffle()
 
 
@@ -130,6 +146,26 @@ func _spawn_zombie(type: String) -> void:
 	# Босс-громила появился на поле — предупреждаем игрока (HUD показывает плашку).
 	if type == "brute":
 		boss_spawned.emit()
+	# Некромант появился на поле — HUD показывает фиолетовую плашку.
+	if type == "necromancer":
+		necromancer_spawned.emit()
+
+
+## Призыв Некроманта: создаёт зомби типа type волны wave в мировой точке world_pos.
+## Возвращает созданного зомби или null, если сцена не назначена.
+func spawn_summon(type: String, wave: int, world_pos: Vector2) -> Zombie:
+	if zombie_scene == null:
+		return null
+	var instance: Node = zombie_scene.instantiate()
+	if not (instance is Zombie):
+		instance.queue_free()
+		push_warning("WaveSpawner: zombie_scene не является Zombie.")
+		return null
+	(instance as Zombie).configure(type, wave)
+	_spawn_container().add_child(instance)
+	var zombie: Zombie = instance as Zombie
+	zombie.global_position = world_pos
+	return zombie
 
 
 ## Точка на окружности радиусом SPAWN_RADIUS вокруг центра лагеря.

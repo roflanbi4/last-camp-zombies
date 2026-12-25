@@ -10,9 +10,22 @@ extends CanvasLayer
 
 const TITLE_TEXT: String = "Последний Костер: Зомби Оборона"
 const PLAY_TEXT: String = "ИГРАТЬ"
-const MAX_PANEL_WIDTH: float = 520.0
-const EDGE_MARGIN: float = 24.0
-const BUTTON_MIN_SIZE: Vector2 = Vector2(0.0, 56.0)
+## Компактная вёрстка меню: колонка по центру экрана, блок «Цели + прокачка»
+## прокручивается в ScrollContainer, а крупная кнопка «ИГРАТЬ» закреплена внизу
+## и видна при любом разрешении.
+const MAX_PANEL_WIDTH: float = 560.0
+const EDGE_MARGIN: float = 16.0
+const COLUMN_SEPARATION: int = 8
+const TITLE_FONT_SIZE: int = 30
+const GEARS_FONT_SIZE: int = 20
+const RECORD_FONT_SIZE: int = 16
+const UPGRADE_HEADER_FONT_SIZE: int = 18
+const UPGRADE_BUTTON_FONT_SIZE: int = 14
+const UPGRADE_BOX_SEPARATION: int = 6
+## Высота кнопки постоянной прокачки (уменьшена с 56 до 36 px) и кнопки «ИГРАТЬ».
+const BUTTON_MIN_SIZE: Vector2 = Vector2(0.0, 36.0)
+const PLAY_BUTTON_HEIGHT: float = 72.0
+const PLAY_BUTTON_FONT_SIZE: int = 30
 const TITLE_COLOR: Color = Color(1.0, 0.85, 0.45)
 const GEARS_COLOR: Color = Color(1.0, 0.85, 0.35)
 const RECORD_COLOR: Color = Color(0.78, 0.84, 0.92)
@@ -23,7 +36,7 @@ const RECORD_EMPTY_TEXT: String = "Рекорд: —"
 const BG_COLOR: Color = Color(0.03, 0.04, 0.06, 0.9)
 const PANEL_BG_COLOR: Color = Color(0.11, 0.12, 0.15, 0.98)
 const PANEL_BORDER_COLOR: Color = Color(0.26, 0.28, 0.33, 1.0)
-const PANEL_PADDING: float = 18.0
+const PANEL_PADDING: float = 12.0
 const ACCENT_COLOR: Color = Color(0.902, 0.494, 0.133) # #e67e22
 const HOVER_ACCENT_COLOR: Color = Color(1.0, 0.62, 0.24) # #ff9e3d
 const PRESSED_ACCENT_COLOR: Color = Color(0.72, 0.38, 0.09)
@@ -50,8 +63,8 @@ signal play_pressed
 
 ## Стиль компактного блока мини-целей под строкой рекорда.
 const ACHIEVEMENTS_PANEL_BG_COLOR: Color = Color(0.09, 0.10, 0.13, 0.98)
-const ACHIEVEMENTS_PADDING: float = 10.0
-const ACHIEVEMENTS_FONT_SIZE: int = 14
+const ACHIEVEMENTS_PADDING: float = 8.0
+const ACHIEVEMENTS_FONT_SIZE: int = 13
 const ACHIEVEMENTS_DONE_COLOR: Color = Color(0.55, 1.0, 0.60)
 
 var _gears_label: Label = null
@@ -102,25 +115,23 @@ func _build_ui() -> void:
 	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(bg)
 
-	# Центрированная колонка; ширина ограничена, чтобы не растягиваться на широких экранах.
-	var center: CenterContainer = CenterContainer.new()
-	center.set_anchors_preset(Control.PRESET_FULL_RECT)
-	center.offset_left = EDGE_MARGIN
-	center.offset_top = EDGE_MARGIN
-	center.offset_right = -EDGE_MARGIN
-	center.offset_bottom = -EDGE_MARGIN
-	_root.add_child(center)
-
+	# Колонка во весь экран: заголовок и счётчики сверху, прокручиваемый блок
+	# «Цели + Постоянная прокачка» посередине, кнопка «ИГРАТЬ» — всегда внизу.
 	var column: VBoxContainer = VBoxContainer.new()
-	column.custom_minimum_size = Vector2(MAX_PANEL_WIDTH, 0.0)
-	column.add_theme_constant_override("separation", 14)
-	center.add_child(column)
+	column.name = "MenuColumn"
+	column.set_anchors_preset(Control.PRESET_FULL_RECT)
+	column.offset_left = EDGE_MARGIN
+	column.offset_top = EDGE_MARGIN
+	column.offset_right = -EDGE_MARGIN
+	column.offset_bottom = -EDGE_MARGIN
+	column.add_theme_constant_override("separation", COLUMN_SEPARATION)
+	_root.add_child(column)
 
 	var title: Label = Label.new()
 	title.text = TITLE_TEXT
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	title.add_theme_font_size_override("font_size", 34)
+	title.add_theme_font_size_override("font_size", TITLE_FONT_SIZE)
 	title.add_theme_color_override("font_color", TITLE_COLOR)
 	title.add_theme_color_override("font_outline_color", Color.BLACK)
 	title.add_theme_constant_override("outline_size", 6)
@@ -128,30 +139,47 @@ func _build_ui() -> void:
 
 	_gears_label = Label.new()
 	_gears_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_gears_label.add_theme_font_size_override("font_size", 24)
+	_gears_label.add_theme_font_size_override("font_size", GEARS_FONT_SIZE)
 	_gears_label.add_theme_color_override("font_color", GEARS_COLOR)
 	column.add_child(_gears_label)
 
 	_best_wave_label = Label.new()
 	_best_wave_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_best_wave_label.add_theme_font_size_override("font_size", 20)
+	_best_wave_label.add_theme_font_size_override("font_size", RECORD_FONT_SIZE)
 	_best_wave_label.add_theme_color_override("font_color", RECORD_COLOR)
 	column.add_child(_best_wave_label)
 
-	column.add_child(_build_achievements_block())
+	# Прокручиваемая середина занимает всё свободное место (SIZE_EXPAND_FILL),
+	# поэтому при низком окне сжимается она, а не кнопка «ИГРАТЬ».
+	var scroll: ScrollContainer = ScrollContainer.new()
+	scroll.name = "MenuScroll"
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	column.add_child(scroll)
+
+	var content: VBoxContainer = VBoxContainer.new()
+	content.name = "MenuContent"
+	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	content.add_theme_constant_override("separation", COLUMN_SEPARATION)
+	scroll.add_child(content)
+
+	content.add_child(_build_achievements_block())
 
 	var panel: PanelContainer = PanelContainer.new()
 	panel.add_theme_stylebox_override("panel", _make_panel_style())
-	column.add_child(panel)
+	panel.custom_minimum_size = Vector2(MAX_PANEL_WIDTH, 0.0)
+	panel.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	content.add_child(panel)
 
 	var upgrades_box: VBoxContainer = VBoxContainer.new()
-	upgrades_box.add_theme_constant_override("separation", 8)
+	upgrades_box.add_theme_constant_override("separation", UPGRADE_BOX_SEPARATION)
 	panel.add_child(upgrades_box)
 
 	var header: Label = Label.new()
 	header.text = "Постоянная прокачка"
 	header.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	header.add_theme_font_size_override("font_size", 22)
+	header.add_theme_font_size_override("font_size", UPGRADE_HEADER_FONT_SIZE)
 	header.add_theme_color_override("font_color", TITLE_COLOR)
 	upgrades_box.add_child(header)
 
@@ -159,19 +187,25 @@ func _build_ui() -> void:
 		var upgrade_id: String = info[0]
 		var button: Button = Button.new()
 		button.custom_minimum_size = BUTTON_MIN_SIZE
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		button.focus_mode = Control.FOCUS_NONE
-		button.add_theme_font_size_override("font_size", 18)
+		button.clip_text = true
+		button.add_theme_font_size_override("font_size", UPGRADE_BUTTON_FONT_SIZE)
 		_apply_secondary_button_style(button)
 		button.pressed.connect(_on_upgrade_pressed.bind(upgrade_id))
 		upgrades_box.add_child(button)
 		_upgrade_buttons[upgrade_id] = button
 		button.tooltip_text = info[2]
 
+	# Главная кнопка «ИГРАТЬ» вне прокрутки: всегда крупная, яркая и полностью
+	# видимая по центру внизу экрана при любом разрешении.
 	var play_button: Button = Button.new()
+	play_button.name = "PlayButton"
 	play_button.text = PLAY_TEXT
-	play_button.custom_minimum_size = Vector2(0.0, 72.0)
+	play_button.custom_minimum_size = Vector2(MAX_PANEL_WIDTH, PLAY_BUTTON_HEIGHT)
+	play_button.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	play_button.focus_mode = Control.FOCUS_NONE
-	play_button.add_theme_font_size_override("font_size", 28)
+	play_button.add_theme_font_size_override("font_size", PLAY_BUTTON_FONT_SIZE)
 	_apply_accent_button_style(play_button)
 	play_button.pressed.connect(_on_play_pressed)
 	column.add_child(play_button)
@@ -181,6 +215,8 @@ func _build_ui() -> void:
 func _build_achievements_block() -> PanelContainer:
 	var panel: PanelContainer = PanelContainer.new()
 	panel.name = "AchievementsPanel"
+	panel.custom_minimum_size = Vector2(MAX_PANEL_WIDTH, 0.0)
+	panel.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	panel.add_theme_stylebox_override("panel", _make_achievements_style())
 	var box: VBoxContainer = VBoxContainer.new()
 	box.add_theme_constant_override("separation", 4)
@@ -256,8 +292,8 @@ func _make_button_style(bg: Color, border: Color, border_width: int) -> StyleBox
 	style.set_corner_radius_all(10)
 	style.content_margin_left = 18.0
 	style.content_margin_right = 18.0
-	style.content_margin_top = 8.0
-	style.content_margin_bottom = 8.0
+	style.content_margin_top = 6.0
+	style.content_margin_bottom = 6.0
 	return style
 
 

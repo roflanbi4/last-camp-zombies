@@ -516,6 +516,8 @@ func take_damage(amount: int) -> void:
 	_refresh_hp_bar()
 	hp_changed.emit(current_hp, max_hp)
 	damaged.emit(amount)
+	# Учёт для бонуса «Идеальная оборона»: ночь с уроном по Костру бонус не даёт.
+	DayNightManager.notify_campfire_damaged()
 	_try_trigger_shockwave()
 	if current_hp <= 0:
 		_destroy()

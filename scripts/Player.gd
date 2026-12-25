@@ -74,6 +74,15 @@ const INVULNERABILITY_TIME: float = 1.5
 const INVULNERABILITY_BLINK_STEP: float = 0.1
 ## Минимальная прозрачность визуала во время мигания.
 const INVULNERABILITY_BLINK_ALPHA: float = 0.35
+## Активный рывок (Shift): множитель скорости, длительность и перезарядка, сек.
+const DASH_SPEED_MULTIPLIER: float = 2.8
+const DASH_DURATION: float = 0.18
+const DASH_COOLDOWN: float = 3.0
+## Полупрозрачные белые следы-призраки: интервал спавна, время жизни, цвет и слой.
+const DASH_GHOST_INTERVAL: float = 0.03
+const DASH_GHOST_FADE_TIME: float = 0.28
+const DASH_GHOST_COLOR: Color = Color(1.0, 1.0, 1.0, 0.55)
+const DASH_GHOST_Z_INDEX: int = 2
 ## Компактная полоска HP над головой (как у зомби, создаётся программно в _ready).
 const HP_BAR_WIDTH: float = 26.0
 const HP_BAR_HEIGHT: float = 4.0
@@ -183,6 +192,11 @@ var _grenade_cooldown_left: float = 0.0
 ## Оставшееся время неуязвимости после возрождения, сек (0.0 — уязвим).
 var _invulnerable_left: float = 0.0
 var _invuln_tween: Tween = null
+## Рывок: остаток активного времени и перезарядки, направление и таймер следов.
+var _dash_time_left: float = 0.0
+var _dash_cooldown_left: float = 0.0
+var _dash_dir: Vector2 = Vector2.RIGHT
+var _dash_ghost_timer: float = 0.0
 var _hp_bar: Node2D = null
 var _hp_bar_fill: ColorRect = null
 ## Фаза покачивания при ходьбе.
@@ -266,21 +280,24 @@ func _physics_process(delta: float) -> void:
 		_invulnerable_left = maxf(_invulnerable_left - delta, 0.0)
 		if _invulnerable_left <= 0.0:
 			_end_invulnerability()
+	if _dash_cooldown_left > 0.0:
+		_dash_cooldown_left = maxf(_dash_cooldown_left - delta, 0.0)
 	if _grenade_cooldown_left > 0.0:
 		_grenade_cooldown_left = maxf(_grenade_cooldown_left - delta, 0.0)
-	var input_dir: Vector2 = Input.get_vector("ui_left", "ui_right", "ui_up", "ui_down")
-	# Стрелки клавиатуры как альтернатива WASD (в input map привязаны только WASD).
-	var arrow_dir: Vector2 = Vector2(
-		float(Input.is_key_pressed(KEY_RIGHT)) - float(Input.is_key_pressed(KEY_LEFT)),
-		float(Input.is_key_pressed(KEY_DOWN)) - float(Input.is_key_pressed(KEY_UP)))
-	input_dir += arrow_dir
-	if input_dir.length() > 1.0:
-		input_dir = input_dir.normalized()
+	var input_dir: Vector2 = _read_move_input()
 	if input_dir.length_squared() > 0.0001:
 		_last_move_dir = input_dir.normalized()
-	velocity = input_dir * get_move_speed()
+	if _dash_time_left > 0.0:
+		# Активный рывок: движение по зафиксированному направлению с ×2.8 скорости
+		# и шлейфом полупрозрачных белых призраков.
+		_dash_time_left = maxf(_dash_time_left - delta, 0.0)
+		velocity = _dash_dir * get_move_speed() * DASH_SPEED_MULTIPLIER
+		_update_dash_ghosts(delta)
+		_update_walk_animation(delta, _dash_dir)
+	else:
+		velocity = input_dir * get_move_speed()
+		_update_walk_animation(delta, input_dir)
 	move_and_slide()
-	_update_walk_animation(delta, input_dir)
 	_update_drone_visual(delta)
 
 
@@ -405,6 +422,71 @@ func get_move_speed() -> float:
 	return move_speed * float(GameManager.get_modifier("player_speed_mult", 1.0))
 
 
+## Текущее направление движения с клавиатуры/джойстика (WASD, стрелки, ui_*).
+func _read_move_input() -> Vector2:
+	var input_dir: Vector2 = Input.get_vector("ui_left", "ui_right", "ui_up", "ui_down")
+	# Стрелки клавиатуры как альтернатива WASD (в input map привязаны только WASD).
+	var arrow_dir: Vector2 = Vector2(
+		float(Input.is_key_pressed(KEY_RIGHT)) - float(Input.is_key_pressed(KEY_LEFT)),
+		float(Input.is_key_pressed(KEY_DOWN)) - float(Input.is_key_pressed(KEY_UP)))
+	input_dir += arrow_dir
+	if input_dir.length() > 1.0:
+		input_dir = input_dir.normalized()
+	return input_dir
+
+
+## Активный рывок (Shift): ×2.8 скорости на DASH_DURATION (0.18 с), неуязвимость
+## к урону и белые следы-призраки; перезарядка DASH_COOLDOWN (3.0 с).
+## Возвращает true, если рывок начался.
+func try_dash() -> bool:
+	if is_dead or _dash_time_left > 0.0 or _dash_cooldown_left > 0.0:
+		return false
+	var input_dir: Vector2 = _read_move_input()
+	if input_dir.length_squared() > 0.0001:
+		_dash_dir = input_dir.normalized()
+	elif _last_move_dir.length_squared() > 0.0001:
+		_dash_dir = _last_move_dir.normalized()
+	else:
+		_dash_dir = Vector2.RIGHT
+	_dash_time_left = DASH_DURATION
+	_dash_cooldown_left = DASH_COOLDOWN
+	_dash_ghost_timer = 0.0
+	_spawn_dash_ghost()
+	return true
+
+
+## Спавнит призрак каждые DASH_GHOST_INTERVAL секунд, пока идёт рывок.
+func _update_dash_ghosts(delta: float) -> void:
+	_dash_ghost_timer -= delta
+	if _dash_ghost_timer <= 0.0:
+		_dash_ghost_timer = DASH_GHOST_INTERVAL
+		_spawn_dash_ghost()
+
+
+## Полупрозрачный белый след-призрак: копия спрайта игрока в текущей позиции,
+## плавно гаснет через Tween и удаляется (без шейдеров, безопасно для веба).
+func _spawn_dash_ghost() -> void:
+	if _sprite == null or _sprite.texture == null:
+		return
+	var parent: Node = get_parent()
+	if parent == null or not is_instance_valid(parent) or not parent.is_inside_tree():
+		return
+	var ghost: Sprite2D = Sprite2D.new()
+	ghost.name = "DashGhost"
+	ghost.texture = _sprite.texture
+	ghost.flip_h = _sprite.flip_h
+	ghost.rotation = _sprite.rotation
+	ghost.scale = _sprite.scale
+	ghost.z_index = DASH_GHOST_Z_INDEX
+	ghost.z_as_relative = false
+	ghost.modulate = DASH_GHOST_COLOR
+	parent.add_child(ghost)
+	ghost.global_position = global_position
+	var tween: Tween = ghost.create_tween()
+	tween.tween_property(ghost, "modulate:a", 0.0, DASH_GHOST_FADE_TIME).set_ease(Tween.EASE_OUT)
+	tween.tween_callback(ghost.queue_free)
+
+
 ## Запоминает базовый радиус GatherArea (CircleShape2D из Player.tscn).
 func _setup_gather_radius() -> void:
 	if _gather_area == null:
@@ -432,7 +514,14 @@ func _apply_gather_radius() -> void:
 
 
 ## Пробел (ui_accept) или правая кнопка мыши — бросок гранаты, если модуль выдан.
+## Shift — активный рывок (неуязвимость + ускорение, перезарядка 3 сек).
 func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey:
+		var key_event: InputEventKey = event as InputEventKey
+		if key_event.pressed and not key_event.echo and key_event.keycode == KEY_SHIFT:
+			if try_dash():
+				get_viewport().set_input_as_handled()
+			return
 	var wants_grenade: bool = event.is_action_pressed("ui_accept") and not event.is_echo()
 	if event is InputEventMouseButton:
 		var mouse_button: InputEventMouseButton = event as InputEventMouseButton
@@ -459,9 +548,10 @@ func is_full() -> bool:
 
 # --- Здоровье / смерть / возрождение ----------------------------------------
 
-## Применяет урон игроку. Игнорируется, если игрок мёртв, неуязвим или урон <= 0.
+## Применяет урон игроку. Игнорируется, если игрок мёртв, неуязвим
+## (мигание после возрождения или активный рывок) или урон <= 0.
 func take_damage(amount: int) -> void:
-	if is_dead or amount <= 0 or _invulnerable_left > 0.0:
+	if is_dead or amount <= 0 or _invulnerable_left > 0.0 or _dash_time_left > 0.0:
 		return
 	current_hp = maxi(current_hp - amount, 0)
 	_refresh_hp_bar()
@@ -494,6 +584,7 @@ func _die() -> void:
 	is_dead = true
 	current_hp = 0
 	velocity = Vector2.ZERO
+	_dash_time_left = 0.0
 	# Сбрасываем неразгруженный рюкзак.
 	backpack.clear()
 	_update_backpack_visuals()
@@ -519,6 +610,8 @@ func _respawn() -> void:
 	global_position = RESPAWN_POSITION
 	velocity = Vector2.ZERO
 	current_hp = max_hp
+	_dash_time_left = 0.0
+	_dash_cooldown_left = 0.0
 	collision_layer = PLAYER_LAYER_BIT
 	if _gather_area != null:
 		_gather_area.set_deferred("monitoring", true)
@@ -730,6 +823,11 @@ func has_grenade_module() -> bool:
 ## Сколько секунд осталось до готовности гранаты (0.0 — готова). Для HUD.
 func get_grenade_cooldown_left() -> float:
 	return _grenade_cooldown_left
+
+
+## Сколько секунд осталось до готовности рывка (0.0 — рывок готов). Для HUD-кнопки.
+func get_dash_cooldown_left() -> float:
+	return _dash_cooldown_left
 
 
 ## Бросок гранаты: GRENADE_DAMAGE всем зомби в радиусе GRENADE_RADIUS вокруг точки броска.
