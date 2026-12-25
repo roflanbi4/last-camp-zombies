@@ -2,8 +2,8 @@ extends Node
 ## SoundManager — автолоад: реальные аудиофайлы из res://assets/sounds/ с запасной
 ## процедурной синтезацией (если файла нет).
 ##
-## Для каждого звука (shoot, chop, clank, flame, zap, build, gear, explosion, dash,
-## shockwave, step, zombie_die) при старте ищется файл
+## Для каждого звука (shoot, shotgun, rifle, chop, clank, flame, zap, build, gear,
+## explosion, dash, shockwave, step, zombie_die) при старте ищется файл
 ## res://assets/sounds/<name>.ogg|.mp3|.wav (ResourceLoader.exists()):
 ## есть файл — грузится через load(); нет — синтезируется короткий 16-битный моно
 ## эффект в AudioStreamWAV (mix_rate = 22050 Гц).
@@ -70,7 +70,8 @@ const CLANK_DECAYS: Array[float] = [15.0, 21.0, 27.0, 36.0]
 const CLANK_AMPS: Array[float] = [0.45, 0.32, 0.2, 0.1]
 
 ## Имена всех звуков (ключи словаря _streams).
-const SOUND_NAMES: Array[String] = ["shoot", "chop", "clank", "flame", "zap", "build", "gear", "explosion", "dash", "shockwave", "step", "zombie_die"]
+## shoot — пистолет героя, shotgun — дробовик, rifle — автомат (очередь).
+const SOUND_NAMES: Array[String] = ["shoot", "shotgun", "rifle", "chop", "clank", "flame", "zap", "build", "gear", "explosion", "dash", "shockwave", "step", "zombie_die"]
 
 ## Потоки звуков: реальный AudioStream из файла или процедурный AudioStreamWAV.
 var _streams: Dictionary = {}
@@ -227,6 +228,8 @@ func _build_player_pool() -> void:
 
 func _build_streams() -> void:
 	_register_sound("shoot", _make_shoot)
+	_register_sound("shotgun", _make_shotgun)
+	_register_sound("rifle", _make_rifle)
 	_register_sound("chop", _make_chop)
 	_register_sound("clank", _make_clank)
 	_register_sound("flame", _make_flame)
@@ -364,6 +367,37 @@ func _make_shoot() -> AudioStreamWAV:
 		var crack: float = _noise() * exp(-t * 60.0) * 0.28
 		var body: float = sin(TAU * (170.0 * exp(-t * 20.0)) * t) * exp(-t * 34.0) * 0.65
 		samples[i] = crack + body
+	return _make_stream(samples)
+
+
+## Выстрел дробовика (fallback, если нет файла shotgun.*): низкий плотный «бум» ~0.38 с —
+## падающий тон (~95 -> ~38 Гц), low-pass рокот пороховых газов и резкий щелчок атаки.
+func _make_shotgun() -> AudioStreamWAV:
+	var samples: PackedFloat32Array = _alloc(0.38)
+	var lp: float = 0.0
+	var phase: float = 0.0
+	for i in samples.size():
+		var t: float = float(i) / float(MIX_RATE)
+		# Тон «бума» плавно падает со 95 Гц к ~38 Гц (интегрируем фазу).
+		var freq: float = 95.0 * exp(-t * 8.0) + 38.0
+		phase += TAU * freq / float(MIX_RATE)
+		var boom: float = sin(phase) * exp(-t * 12.0)
+		lp += (_noise() - lp) * 0.09
+		var rumble: float = lp * exp(-t * 14.0) * 2.2
+		var crack: float = _noise() * exp(-t * 70.0) * 0.4
+		samples[i] = clampf((boom * 0.9 + rumble + crack) * 0.6, -1.0, 1.0)
+	return _make_stream(samples)
+
+
+## Очередь автомата (fallback, если нет файла rifle.*): короткий сухой щелчок ~0.09 с —
+## высокий резкий шум-«крак» и падающий тональный удар (~260 -> ~120 Гц).
+func _make_rifle() -> AudioStreamWAV:
+	var samples: PackedFloat32Array = _alloc(0.09)
+	for i in samples.size():
+		var t: float = float(i) / float(MIX_RATE)
+		var crack: float = _noise() * exp(-t * 85.0) * 0.5
+		var body: float = sin(TAU * (260.0 * exp(-t * 30.0) + 120.0) * t) * exp(-t * 46.0) * 0.6
+		samples[i] = clampf(crack + body, -1.0, 1.0)
 	return _make_stream(samples)
 
 

@@ -91,6 +91,72 @@ var meta_upgrades: Dictionary = {
 const MODULE_GRENADE: String = "grenade_module"
 const MODULE_DRONE: String = "drone_module"
 
+## --- Оружие героя (покупается за дерево/лом внутри забега) --------------------
+const WEAPON_PISTOL: String = "pistol"
+const WEAPON_SHOTGUN: String = "shotgun"
+const WEAPON_RIFLE: String = "rifle"
+## Порядок оружия в HUD (клавиши 1/2/3).
+const WEAPON_IDS: Array[String] = [WEAPON_PISTOL, WEAPON_SHOTGUN, WEAPON_RIFLE]
+## Подписи оружия для кнопок HUD.
+const WEAPON_TITLES: Dictionary = {
+	WEAPON_PISTOL: "Пистолет",
+	WEAPON_SHOTGUN: "Дробовик",
+	WEAPON_RIFLE: "Автомат",
+}
+## Цена покупки оружия в дереве/ломе (пистолет есть с самого начала).
+const WEAPON_COSTS: Dictionary = {
+	WEAPON_PISTOL: {"wood": 0, "scrap": 0},
+	WEAPON_SHOTGUN: {"wood": 25, "scrap": 15},
+	WEAPON_RIFLE: {"wood": 35, "scrap": 30},
+}
+## Купленное оружие текущего забега (сбрасывается в start_new_run).
+var owned_weapons: Dictionary = {
+	WEAPON_PISTOL: true,
+	WEAPON_SHOTGUN: false,
+	WEAPON_RIFLE: false,
+}
+## Активное оружие героя (ключ из WEAPON_IDS).
+var active_weapon: String = WEAPON_PISTOL
+## Сигнал о смене/покупке оружия (HUD перекрашивает кнопки, Player меняет спрайт).
+signal weapon_changed(weapon_id: String)
+
+## --- Прокачка героя за забег (за дерево/лом, сбрасывается в start_new_run) ---
+const HERO_UPGRADE_DAMAGE: String = "hero_damage_lvl"
+const HERO_UPGRADE_HP: String = "hero_hp_lvl"
+const HERO_UPGRADE_CAPACITY: String = "hero_capacity_lvl"
+const HERO_UPGRADE_COOLDOWN: String = "hero_cooldown_lvl"
+const HERO_UPGRADE_IDS: Array[String] = [
+	HERO_UPGRADE_DAMAGE,
+	HERO_UPGRADE_HP,
+	HERO_UPGRADE_CAPACITY,
+	HERO_UPGRADE_COOLDOWN,
+]
+## Максимальный уровень любого улучшения героя.
+const HERO_UPGRADE_MAX_LEVEL: int = 5
+## Подписи улучшений героя (для окна «Герой»).
+const HERO_UPGRADE_TITLES: Dictionary = {
+	HERO_UPGRADE_DAMAGE: "Урон оружия +20%",
+	HERO_UPGRADE_HP: "Здоровье героя +25",
+	HERO_UPGRADE_CAPACITY: "Рюкзак +3",
+	HERO_UPGRADE_COOLDOWN: "Перезарядка навыков −10%",
+}
+## Базовая цена 1-го уровня; цена следующего уровня = база * (уровень + 1).
+const HERO_UPGRADE_BASE_COSTS: Dictionary = {
+	HERO_UPGRADE_DAMAGE: {"wood": 15, "scrap": 5},
+	HERO_UPGRADE_HP: {"wood": 15, "scrap": 5},
+	HERO_UPGRADE_CAPACITY: {"wood": 12, "scrap": 4},
+	HERO_UPGRADE_COOLDOWN: {"wood": 15, "scrap": 10},
+}
+## Текущие уровни улучшений героя в забеге.
+var hero_upgrades: Dictionary = {
+	HERO_UPGRADE_DAMAGE: 0,
+	HERO_UPGRADE_HP: 0,
+	HERO_UPGRADE_CAPACITY: 0,
+	HERO_UPGRADE_COOLDOWN: 0,
+}
+## Сигнал об изменении уровней улучшений героя (Player обновляет HP/рюкзак, HUD — окно).
+signal hero_upgrades_changed(upgrades: Dictionary)
+
 ## Базовые значения модификаторов забега. Системы читают их через get_modifier().
 const DEFAULT_MODIFIERS: Dictionary = {
 	"turret_damage_mult": 1.0,
@@ -113,6 +179,11 @@ const DEFAULT_MODIFIERS: Dictionary = {
 	"scavenger_magnet": false,
 	"campfire_shockwave": false,
 	"double_hire": false,
+	# Прокачка героя за забег (переносится из hero_upgrades в _apply_hero_bonuses).
+	"hero_damage_mult": 1.0,
+	"hero_hp_bonus": 0,
+	"hero_extra_capacity": 0,
+	"hero_cooldown_mult": 1.0,
 }
 
 ## Сигнал о применении карточки улучшения (для логов/HUD).
@@ -171,6 +242,100 @@ func get_resource(res_type: String) -> int:
 func reset_run_modifiers() -> void:
 	modifiers = DEFAULT_MODIFIERS.duplicate(true)
 	_apply_meta_bonuses()
+	_apply_hero_bonuses()
+
+
+## Переносит уровни прокачки героя за забег в модификаторы:
+## hero_damage_lvl -> hero_damage_mult (+20% урона оружия за уровень);
+## hero_hp_lvl -> hero_hp_bonus (+25 макс. HP за уровень);
+## hero_capacity_lvl -> hero_extra_capacity (+3 к рюкзаку за уровень);
+## hero_cooldown_lvl -> hero_cooldown_mult (−10% КД рывка и гранаты за уровень).
+func _apply_hero_bonuses() -> void:
+	var dmg_lvl: int = int(hero_upgrades.get(HERO_UPGRADE_DAMAGE, 0))
+	modifiers["hero_damage_mult"] = 1.0 + 0.2 * float(dmg_lvl)
+	var hp_lvl: int = int(hero_upgrades.get(HERO_UPGRADE_HP, 0))
+	modifiers["hero_hp_bonus"] = 25 * hp_lvl
+	var cap_lvl: int = int(hero_upgrades.get(HERO_UPGRADE_CAPACITY, 0))
+	modifiers["hero_extra_capacity"] = 3 * cap_lvl
+	var cd_lvl: int = int(hero_upgrades.get(HERO_UPGRADE_COOLDOWN, 0))
+	modifiers["hero_cooldown_mult"] = clampf(1.0 - 0.1 * float(cd_lvl), 0.2, 1.0)
+
+
+## Уровень улучшения героя (0, если улучшение неизвестно).
+func get_hero_upgrade_level(upgrade_id: String) -> int:
+	return int(hero_upgrades.get(upgrade_id, 0))
+
+
+## Достигнут ли максимальный уровень улучшения героя.
+func is_hero_upgrade_maxed(upgrade_id: String) -> bool:
+	return get_hero_upgrade_level(upgrade_id) >= HERO_UPGRADE_MAX_LEVEL
+
+
+## Цена следующего уровня улучшения героя: {"wood": N, "scrap": M}.
+func get_hero_upgrade_cost(upgrade_id: String) -> Dictionary:
+	var base: Dictionary = HERO_UPGRADE_BASE_COSTS.get(upgrade_id, {"wood": 0, "scrap": 0})
+	var lvl: int = get_hero_upgrade_level(upgrade_id)
+	return {"wood": int(base["wood"]) * (lvl + 1), "scrap": int(base["scrap"]) * (lvl + 1)}
+
+
+## Покупка улучшения героя за дерево/лом. Возвращает true при успехе.
+func buy_hero_upgrade(upgrade_id: String) -> bool:
+	if not HERO_UPGRADE_IDS.has(upgrade_id):
+		push_warning("GameManager.buy_hero_upgrade(): неизвестное улучшение '%s'." % upgrade_id)
+		return false
+	if is_hero_upgrade_maxed(upgrade_id):
+		return false
+	var cost: Dictionary = get_hero_upgrade_cost(upgrade_id)
+	if not spend_resources(int(cost["wood"]), int(cost["scrap"])):
+		return false
+	hero_upgrades[upgrade_id] = get_hero_upgrade_level(upgrade_id) + 1
+	_apply_hero_bonuses()
+	hero_upgrades_changed.emit(hero_upgrades)
+	return true
+
+
+## Сброс прокачки героя и оружия к стартовым значениям (новый забег).
+func reset_hero_run_state() -> void:
+	for key in HERO_UPGRADE_IDS:
+		hero_upgrades[key] = 0
+	for key in WEAPON_IDS:
+		owned_weapons[key] = key == WEAPON_PISTOL
+	active_weapon = WEAPON_PISTOL
+	_apply_hero_bonuses()
+	hero_upgrades_changed.emit(hero_upgrades)
+	weapon_changed.emit(active_weapon)
+
+
+## Активное оружие героя (WEAPON_PISTOL / WEAPON_SHOTGUN / WEAPON_RIFLE).
+func get_active_weapon() -> String:
+	return active_weapon
+
+
+## Куплено ли оружие в текущем забеге.
+func is_weapon_owned(weapon_id: String) -> bool:
+	return bool(owned_weapons.get(weapon_id, false))
+
+
+## Цена оружия: {"wood": N, "scrap": M} (у пистолета — нули).
+func get_weapon_cost(weapon_id: String) -> Dictionary:
+	var cost: Dictionary = WEAPON_COSTS.get(weapon_id, {"wood": 0, "scrap": 0})
+	return {"wood": int(cost["wood"]), "scrap": int(cost["scrap"])}
+
+
+## Выбирает оружие. Если оно ещё не куплено — пытается купить за дерево/лом.
+## Возвращает true, если оружие стало активным (покупка прошла или уже было).
+func select_weapon(weapon_id: String) -> bool:
+	if not WEAPON_IDS.has(weapon_id):
+		push_warning("GameManager.select_weapon(): неизвестное оружие '%s'." % weapon_id)
+		return false
+	if not is_weapon_owned(weapon_id):
+		var cost: Dictionary = get_weapon_cost(weapon_id)
+		if not spend_resources(int(cost["wood"]), int(cost["scrap"])):
+			return false
+		owned_weapons[weapon_id] = true
+	active_weapon = weapon_id
+	weapon_changed.emit(active_weapon)
+	return true
 
 
 ## Переносит мета-бонусы в модификаторы забега.
@@ -453,6 +618,7 @@ func start_new_run() -> void:
 	run_waves_survived = 0
 	run_turrets_built = 0
 	run_zombies_killed = 0
+	reset_hero_run_state()
 	reset_run_modifiers()
 	resources_changed.emit(wood, scrap)
 	achievements_changed.emit(achievements)

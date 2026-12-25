@@ -5,6 +5,8 @@ extends CanvasLayer
 ## Сверху: Дерево / Лом / Шестерёнки, фаза дня-ночи + волна, таймер фазы, HP Костра.
 ## Снизу слева: виртуальный джойстик (мышь и касание) — эмулирует ui_left/right/up/down.
 ## Снизу справа: кнопка гранаты (видна, если has_grenade_module) и кнопка рекламы.
+## Снизу по центру: компактная панель оружия героя (1 Пистолет / 2 Дробовик / 3 Автомат)
+## и кнопка «Герой [B]» — окно прокачки героя за дерево/лом (действует до конца забега).
 ##
 ## Зависимости: автолоады GameManager и DayNightManager; игрок в группе "player"
 ## (Player.gd добавляет себя в группу), костёр в группе "campfire" (Campfire.gd).
@@ -125,6 +127,38 @@ const DASH_BUTTON_TEXT: String = "Рывок [Shift]"
 const DASH_BUTTON_COOLDOWN_TEXT: String = "Рывок: %.1fс"
 const DASH_BUTTON_SIZE: Vector2 = Vector2(204.0, 66.0)
 const DASH_BUTTON_FONT_SIZE: int = 18
+
+## Панель оружия героя внизу по центру: компактные кнопки 1/2/3 + «Герой [B]».
+const WEAPON_BUTTON_HEIGHT: float = 34.0
+const WEAPON_BUTTON_FONT_SIZE: int = 13
+const WEAPON_BUTTON_MARGIN_H: float = 8.0
+const WEAPON_BUTTON_MARGIN_V: float = 4.0
+const WEAPON_BUTTON_GAP: int = 6
+## Нижний отступ панели оружия (под ней остаётся место до края экрана).
+const WEAPON_BAR_BOTTOM_MARGIN: float = 18.0
+## Полуширина полосы панели: кнопки центрируются внутри неё.
+const WEAPON_BAR_HALF_WIDTH: float = 300.0
+## Цвета подписей кнопок оружия: активное — золотое, купленное — обычное,
+## недоступное по цене — приглушённо-красное.
+const WEAPON_COLOR_ACTIVE: Color = Color(1.0, 0.85, 0.35)
+const WEAPON_COLOR_OWNED: Color = Color(1.0, 0.92, 0.78)
+const WEAPON_COLOR_UNAFFORDABLE: Color = Color(0.72, 0.50, 0.46)
+## Подписи окна прокачки героя.
+const HERO_BUTTON_TEXT: String = "Герой [B]"
+const HERO_PANEL_TITLE: String = "ГЕРОЙ"
+const HERO_PANEL_HINT: String = "Улучшения и оружие действуют до конца забега."
+const HERO_PANEL_WEAPONS_HINT: String = "Оружие: 1 — Пистолет, 2 — Дробовик (25 дер./15 лом), 3 — Автомат (35 дер./30 лом)."
+const HERO_PANEL_CLOSE_TEXT: String = "Закрыть"
+const HERO_PANEL_WIDTH: float = 560.0
+const HERO_ROW_FONT_SIZE: int = 15
+const HERO_LEVEL_LABEL_WIDTH: float = 74.0
+const HERO_BUY_BUTTON_SIZE: Vector2 = Vector2(140.0, 32.0)
+const HERO_BUY_BUTTON_FONT_SIZE: int = 13
+const HERO_HINT_FONT_SIZE: int = 12
+const HERO_HINT_COLOR: Color = Color(0.70, 0.73, 0.78)
+## Кириллическая клавиша И (русская раскладка) для окна «Герой» (латинская B — KEY_B).
+const RU_KEY_I_UPPER: int = 0x418
+const RU_KEY_I_LOWER: int = 0x438
 ## Полоса здоровья Костра: ярко-оранжевая заливка с тёмной окантовкой.
 const HP_BAR_BG_COLOR: Color = Color(0.08, 0.09, 0.11, 0.95)
 const HP_BAR_BORDER_COLOR: Color = Color(0.0, 0.0, 0.0, 0.9)
@@ -361,6 +395,16 @@ var _perfect_banner_tween: Tween = null
 ## Стиль и подпись плашки босса (перекрашиваются под Некроманта / Громилу).
 var _boss_banner_style: StyleBoxFlat = null
 var _boss_banner_label: Label = null
+## Панель оружия внизу по центру: контейнер, кнопки оружия (в порядке WEAPON_IDS)
+## и кнопка «Герой [B]».
+var _weapon_bar: HBoxContainer = null
+var _weapon_buttons: Array[Button] = []
+var _hero_button: Button = null
+## Окно прокачки героя (открывается кнопкой «Герой [B]» или клавишей B/И).
+var _hero_panel: Control = null
+var _hero_panel_open: bool = false
+## Строки окна героя: {"id": String, "level": Label, "buy": Button}.
+var _hero_rows: Array[Dictionary] = []
 
 
 func _ready() -> void:
@@ -374,6 +418,8 @@ func _ready() -> void:
 	_build_night_counter()
 	_build_joystick()
 	_build_action_buttons()
+	_build_weapon_bar()
+	_build_hero_panel()
 	_build_fuel_button()
 	_build_respawn_label()
 	_build_tutorial_layer()
@@ -401,6 +447,7 @@ func _ready() -> void:
 	_on_time_updated(DayNightManager.time_left, DayNightManager.get_phase_name())
 	_on_phase_started(DayNightManager.current_wave)
 	_refresh_supply_ad_button(0.0)
+	_refresh_weapon_buttons()
 
 
 func _process(delta: float) -> void:
@@ -409,6 +456,11 @@ func _process(delta: float) -> void:
 	_refresh_respawn_label()
 	# Перезарядка кнопки рекламы тикает всегда (даже на паузе меню/карточек).
 	_refresh_supply_ad_button(delta)
+	# Кнопки оружия показывают цену и доступность по текущим ресурсам.
+	_refresh_weapon_buttons()
+	# Открытое окно героя пересчитывает цену/доступность после каждой покупки.
+	if _hero_panel_open:
+		_refresh_hero_panel()
 	# При паузе отпускаем действия джойстика, иначе персонаж поедет сам.
 	if get_tree().paused:
 		_reset_joystick()
@@ -474,9 +526,10 @@ func _on_ad_finished(_rewarded: bool) -> void:
 	SoundManager.set_focus_muted(true)
 
 
-## Открыт ли экран, который сам удерживает паузу (меню, выбор карточек, поражение).
+## Открыт ли экран, который сам удерживает паузу (меню, выбор карточек, поражение,
+## окно прокачки героя).
 func _is_blocking_ui_open() -> bool:
-	if _pause_open:
+	if _pause_open or _hero_panel_open:
 		return true
 	return _is_external_blocking_ui_open()
 
@@ -679,6 +732,152 @@ func _build_action_buttons() -> void:
 	_apply_hud_button_style(_ad_button, AD_BUTTON_MARGIN_H, AD_BUTTON_MARGIN_V)
 	_ad_button.pressed.connect(_on_ad_pressed)
 	box.add_child(_ad_button)
+
+
+## Компактная панель оружия героя внизу по центру: кнопки 1/2/3 и «Герой [B]».
+## Кнопки показывают цену, пока оружие не куплено; покупка — по нажатию.
+func _build_weapon_bar() -> void:
+	if _weapon_bar != null:
+		return
+	_weapon_bar = HBoxContainer.new()
+	_weapon_bar.name = "WeaponBar"
+	_weapon_bar.anchor_left = 0.5
+	_weapon_bar.anchor_right = 0.5
+	_weapon_bar.anchor_top = 1.0
+	_weapon_bar.anchor_bottom = 1.0
+	_weapon_bar.offset_left = -WEAPON_BAR_HALF_WIDTH
+	_weapon_bar.offset_right = WEAPON_BAR_HALF_WIDTH
+	_weapon_bar.offset_top = -(WEAPON_BAR_BOTTOM_MARGIN + WEAPON_BUTTON_HEIGHT)
+	_weapon_bar.offset_bottom = -WEAPON_BAR_BOTTOM_MARGIN
+	_weapon_bar.alignment = BoxContainer.ALIGNMENT_CENTER
+	_weapon_bar.add_theme_constant_override("separation", WEAPON_BUTTON_GAP)
+	_weapon_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_weapon_bar)
+
+	_weapon_buttons.clear()
+	for i in GameManager.WEAPON_IDS.size():
+		var weapon_id: String = GameManager.WEAPON_IDS[i]
+		var button: Button = _make_weapon_bar_button("%d %s" % [i + 1, str(GameManager.WEAPON_TITLES.get(weapon_id, weapon_id))])
+		button.name = "WeaponButton_%s" % weapon_id
+		button.pressed.connect(_on_weapon_button_pressed.bind(weapon_id))
+		_weapon_bar.add_child(button)
+		_weapon_buttons.append(button)
+
+	_hero_button = _make_weapon_bar_button(HERO_BUTTON_TEXT)
+	_hero_button.name = "HeroButton"
+	_hero_button.pressed.connect(_on_hero_button_pressed)
+	_weapon_bar.add_child(_hero_button)
+
+
+## Кнопка панели оружия: компактная, с собственным шрифтом и отступами.
+func _make_weapon_bar_button(text: String) -> Button:
+	var button: Button = _make_button(text)
+	button.custom_minimum_size = Vector2(0.0, WEAPON_BUTTON_HEIGHT)
+	button.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	button.add_theme_font_size_override("font_size", WEAPON_BUTTON_FONT_SIZE)
+	_apply_hud_button_style(button, WEAPON_BUTTON_MARGIN_H, WEAPON_BUTTON_MARGIN_V)
+	return button
+
+
+## Окно прокачки героя: затемнение, панель с 4 улучшениями (уровень + кнопка цены)
+## и кнопка «Закрыть». Строится один раз, строки обновляются в _refresh_hero_panel().
+func _build_hero_panel() -> void:
+	if _hero_panel != null:
+		return
+	_hero_panel = Control.new()
+	_hero_panel.name = "HeroPanel"
+	_hero_panel.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_hero_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	_hero_panel.visible = false
+	add_child(_hero_panel)
+
+	var dim: ColorRect = ColorRect.new()
+	dim.name = "Dim"
+	dim.color = PAUSE_MENU_DIM_COLOR
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hero_panel.add_child(dim)
+
+	var center: CenterContainer = CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_hero_panel.add_child(center)
+
+	var panel: PanelContainer = PanelContainer.new()
+	panel.name = "HeroPanelFrame"
+	panel.add_theme_stylebox_override("panel", _make_pause_panel_style())
+	center.add_child(panel)
+
+	var box: VBoxContainer = VBoxContainer.new()
+	box.add_theme_constant_override("separation", 10)
+	box.custom_minimum_size = Vector2(HERO_PANEL_WIDTH, 0.0)
+	panel.add_child(box)
+
+	var title: Label = Label.new()
+	title.text = HERO_PANEL_TITLE
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", PAUSE_MENU_TITLE_FONT_SIZE)
+	title.add_theme_color_override("font_color", PAUSE_MENU_TITLE_COLOR)
+	title.add_theme_color_override("font_outline_color", Color.BLACK)
+	title.add_theme_constant_override("outline_size", 5)
+	box.add_child(title)
+
+	box.add_child(_make_hero_hint_label(HERO_PANEL_HINT))
+
+	_hero_rows.clear()
+	for upgrade_id in GameManager.HERO_UPGRADE_IDS:
+		box.add_child(_make_hero_upgrade_row(upgrade_id))
+
+	box.add_child(_make_hero_hint_label(HERO_PANEL_WEAPONS_HINT))
+
+	var close_button: Button = _make_pause_menu_button(HERO_PANEL_CLOSE_TEXT)
+	close_button.pressed.connect(_close_hero_panel)
+	box.add_child(close_button)
+
+
+## Мелкая серая подсказка в окне героя (перенос по словам, по центру).
+func _make_hero_hint_label(text: String) -> Label:
+	var hint: Label = Label.new()
+	hint.text = text
+	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	hint.add_theme_font_size_override("font_size", HERO_HINT_FONT_SIZE)
+	hint.add_theme_color_override("font_color", HERO_HINT_COLOR)
+	return hint
+
+
+## Строка улучшения героя: название (растягивается), «Ур. N/5» и кнопка покупки.
+func _make_hero_upgrade_row(upgrade_id: String) -> HBoxContainer:
+	var row: HBoxContainer = HBoxContainer.new()
+	row.name = "Row_%s" % upgrade_id
+	row.add_theme_constant_override("separation", 10)
+
+	var title: Label = Label.new()
+	title.text = str(GameManager.HERO_UPGRADE_TITLES.get(upgrade_id, upgrade_id))
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	title.add_theme_font_size_override("font_size", HERO_ROW_FONT_SIZE)
+	title.add_theme_color_override("font_color", BUTTON_TEXT_COLOR)
+	row.add_child(title)
+
+	var level_label: Label = Label.new()
+	level_label.custom_minimum_size = Vector2(HERO_LEVEL_LABEL_WIDTH, 0.0)
+	level_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	level_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	level_label.add_theme_font_size_override("font_size", HERO_ROW_FONT_SIZE)
+	level_label.add_theme_color_override("font_color", TEXT_COLOR)
+	row.add_child(level_label)
+
+	var buy_button: Button = _make_button("")
+	buy_button.name = "Buy"
+	buy_button.custom_minimum_size = HERO_BUY_BUTTON_SIZE
+	buy_button.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	buy_button.add_theme_font_size_override("font_size", HERO_BUY_BUTTON_FONT_SIZE)
+	_apply_hud_button_style(buy_button, 10.0, 4.0)
+	buy_button.pressed.connect(_on_hero_upgrade_pressed.bind(upgrade_id))
+	row.add_child(buy_button)
+
+	_hero_rows.append({"id": upgrade_id, "level": level_label, "buy": buy_button})
+	return row
 
 
 ## Полоса прогресса перезарядки гранаты: тонкая, прижата к низу кнопки,
@@ -1285,18 +1484,45 @@ func _on_fuel_pressed() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	# Колесо мыши листает купленное оружие (вверх — назад, вниз — вперёд по списку).
+	if event is InputEventMouseButton:
+		var wheel_event: InputEventMouseButton = event as InputEventMouseButton
+		if wheel_event.pressed and not get_tree().paused and not _pause_open and not _hero_panel_open:
+			if wheel_event.button_index == MOUSE_BUTTON_WHEEL_UP:
+				_cycle_weapon(-1)
+				get_viewport().set_input_as_handled()
+				return
+			if wheel_event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+				_cycle_weapon(1)
+				get_viewport().set_input_as_handled()
+				return
+		return
 	if not (event is InputEventKey):
 		return
 	var key_event: InputEventKey = event as InputEventKey
 	if not key_event.pressed or key_event.echo:
 		return
-	# Esc открывает/закрывает окно паузы (если не открыты карточки улучшений,
-	# экран поражения или главное меню).
+	# Esc открывает/закрывает окно паузы (или закрывает окно героя); не срабатывает
+	# поверх карточек улучшений, экрана поражения и главного меню.
 	if key_event.keycode == KEY_ESCAPE or key_event.physical_keycode == KEY_ESCAPE:
 		if _handle_escape_pause():
 			get_viewport().set_input_as_handled()
 		return
 	if get_tree().paused or _pause_open:
+		return
+	# 1 / 2 / 3 — выбор (или покупка) оружия героя.
+	var weapon_index: int = _weapon_index_from_key(key_event)
+	if weapon_index >= 0:
+		_select_weapon_by_index(weapon_index)
+		get_viewport().set_input_as_handled()
+		return
+	# B (латиница) или И (русская раскладка ЦФЫВ) — окно прокачки героя.
+	if _is_hero_panel_key(key_event):
+		if _hero_panel_open:
+			_close_hero_panel()
+		else:
+			_open_hero_panel()
+		get_viewport().set_input_as_handled()
 		return
 	# E (латиница) или У (русская раскладка ЦФЫВ) — «Форсаж Костра».
 	if not Campfire.is_fuel_key_event(event):
@@ -1307,9 +1533,12 @@ func _unhandled_input(event: InputEvent) -> void:
 	get_viewport().set_input_as_handled()
 
 
-## Esc: открыть окно паузы или закрыть его («Продолжить»). Возвращает true,
+## Esc: закрыть окно героя, либо открыть/закрыть окно паузы. Возвращает true,
 ## если нажатие обработано. Не срабатывает поверх карточек/поражения/меню.
 func _handle_escape_pause() -> bool:
+	if _hero_panel_open:
+		_close_hero_panel()
+		return true
 	if _is_external_blocking_ui_open():
 		return false
 	if _pause_open:
@@ -2089,6 +2318,153 @@ func _on_dash_pressed() -> void:
 	var player: Player = _resolve_player()
 	if player != null:
 		player.try_dash()
+
+
+# --- Оружие героя и окно прокачки героя ------------------------------------
+
+## Обновляет подписи/цвета кнопок оружия: активное — золотое с «•», купленное —
+## обычное, не купленное — с ценой (красноватое, если ресурсов не хватает).
+func _refresh_weapon_buttons() -> void:
+	if _weapon_buttons.is_empty():
+		return
+	var active_id: String = GameManager.get_active_weapon()
+	for i in _weapon_buttons.size():
+		var weapon_id: String = GameManager.WEAPON_IDS[i]
+		var button: Button = _weapon_buttons[i]
+		var title: String = str(GameManager.WEAPON_TITLES.get(weapon_id, weapon_id))
+		var text: String = "%d %s" % [i + 1, title]
+		var color: Color = WEAPON_COLOR_OWNED
+		if weapon_id == active_id:
+			text = "• %s" % text
+			color = WEAPON_COLOR_ACTIVE
+		elif not GameManager.is_weapon_owned(weapon_id):
+			var cost: Dictionary = GameManager.get_weapon_cost(weapon_id)
+			text = "%s (%dд/%dл)" % [text, int(cost["wood"]), int(cost["scrap"])]
+			if not GameManager.has_resources(int(cost["wood"]), int(cost["scrap"])):
+				color = WEAPON_COLOR_UNAFFORDABLE
+		if button.text != text:
+			button.text = text
+		button.add_theme_color_override("font_color", color)
+
+
+## Обновляет строки окна героя: уровень, цену следующего уровня, доступность.
+func _refresh_hero_panel() -> void:
+	for row in _hero_rows:
+		var upgrade_id: String = str(row.get("id", ""))
+		var level_label: Label = row.get("level", null) as Label
+		var buy_button: Button = row.get("buy", null) as Button
+		if level_label == null or buy_button == null:
+			continue
+		var lvl: int = GameManager.get_hero_upgrade_level(upgrade_id)
+		var level_text: String = "Ур. %d/%d" % [lvl, GameManager.HERO_UPGRADE_MAX_LEVEL]
+		if level_label.text != level_text:
+			level_label.text = level_text
+		if GameManager.is_hero_upgrade_maxed(upgrade_id):
+			if buy_button.text != "МАКС":
+				buy_button.text = "МАКС"
+			buy_button.disabled = true
+			continue
+		var cost: Dictionary = GameManager.get_hero_upgrade_cost(upgrade_id)
+		var cost_text: String = "%dд/%dл" % [int(cost["wood"]), int(cost["scrap"])]
+		if buy_button.text != cost_text:
+			buy_button.text = cost_text
+		buy_button.disabled = not GameManager.has_resources(int(cost["wood"]), int(cost["scrap"]))
+
+
+func _on_weapon_button_pressed(weapon_id: String) -> void:
+	_try_select_weapon(weapon_id)
+
+
+## Покупка/выбор оружия: при первой покупке звучит короткий «динь».
+func _try_select_weapon(weapon_id: String) -> void:
+	var was_owned: bool = GameManager.is_weapon_owned(weapon_id)
+	if GameManager.select_weapon(weapon_id) and not was_owned:
+		SoundManager.play("gear", -10.0, 0.05)
+	_refresh_weapon_buttons()
+
+
+## Клавиши 1/2/3: индекс оружия в GameManager.WEAPON_IDS или -1.
+func _weapon_index_from_key(event: InputEventKey) -> int:
+	var code: int = int(event.keycode)
+	if code == 0:
+		code = int(event.physical_keycode)
+	if code == KEY_1:
+		return 0
+	if code == KEY_2:
+		return 1
+	if code == KEY_3:
+		return 2
+	return -1
+
+
+func _select_weapon_by_index(index: int) -> void:
+	if index < 0 or index >= GameManager.WEAPON_IDS.size():
+		return
+	_try_select_weapon(GameManager.WEAPON_IDS[index])
+
+
+## Колесо мыши: переключает только уже купленное оружие (по кругу).
+func _cycle_weapon(step: int) -> void:
+	var ids: Array[String] = GameManager.WEAPON_IDS
+	var count: int = ids.size()
+	if count <= 0:
+		return
+	var current: int = ids.find(GameManager.get_active_weapon())
+	if current < 0:
+		current = 0
+	var next: int = current
+	for _i in count:
+		next = (next + step + count) % count
+		if GameManager.is_weapon_owned(ids[next]):
+			GameManager.select_weapon(ids[next])
+			_refresh_weapon_buttons()
+			return
+
+
+## Клавиша B (латиница, физическая) или И (русская раскладка) — окно «Герой».
+func _is_hero_panel_key(event: InputEventKey) -> bool:
+	var code: int = int(event.keycode)
+	var physical: int = int(event.physical_keycode)
+	return (code == KEY_B or physical == KEY_B or code == RU_KEY_I_UPPER or code == RU_KEY_I_LOWER)
+
+
+func _on_hero_button_pressed() -> void:
+	if _hero_panel_open:
+		_close_hero_panel()
+	else:
+		_open_hero_panel()
+
+
+## Открывает окно прокачки героя и ставит игру на паузу (как окно паузы).
+func _open_hero_panel() -> void:
+	if _hero_panel_open or _is_external_blocking_ui_open():
+		return
+	_hero_panel_open = true
+	if _hero_panel != null:
+		_hero_panel.visible = true
+	_reset_joystick()
+	_refresh_hero_panel()
+	get_tree().paused = true
+	YandexSDK.gameplay_stop()
+
+
+## Закрывает окно героя и снимает паузу (если окно паузы не открыто поверх).
+func _close_hero_panel() -> void:
+	if not _hero_panel_open:
+		return
+	_hero_panel_open = false
+	if _hero_panel != null:
+		_hero_panel.visible = false
+	if not _pause_open and not _is_external_blocking_ui_open():
+		get_tree().paused = false
+		YandexSDK.gameplay_start()
+
+
+## Покупка улучшения героя: списание дерева/лома, звук покупки и пересчёт строк.
+func _on_hero_upgrade_pressed(upgrade_id: String) -> void:
+	if GameManager.buy_hero_upgrade(upgrade_id):
+		SoundManager.play("gear", -10.0, 0.05)
+	_refresh_hero_panel()
 
 
 # --- Обработчики данных и кнопок ------------------------------------------

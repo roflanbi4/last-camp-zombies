@@ -48,10 +48,37 @@ const RU_KEY_EF_UPPER: int = 0x424
 const RU_KEY_EF_LOWER: int = 0x444
 const RU_KEY_VE_UPPER: int = 0x412
 const RU_KEY_VE_LOWER: int = 0x432
-## Автострельба: радиус поиска цели, интервал выстрела, урон.
+## Автострельба: радиус поиска цели (общий для всего оружия героя).
 const AUTO_FIRE_RANGE: float = 220.0
-const AUTO_FIRE_INTERVAL: float = 0.7
-const AUTO_FIRE_DAMAGE: int = 20
+## Оружие героя (ключи совпадают с GameManager.WEAPON_*).
+## interval — пауза между выстрелами, сек; damage — урон одной пули;
+## pellets — пуль за выстрел; spread — полуугол разброса, градусы;
+## burst — пуль в очереди; burst_delay — пауза между пулями очереди, сек;
+## sound — имя звука в SoundManager; volume_db — громкость выстрела, дБ.
+const WEAPON_PISTOL: String = "pistol"
+const WEAPON_SHOTGUN: String = "shotgun"
+const WEAPON_RIFLE: String = "rifle"
+const WEAPON_STATS: Dictionary = {
+	WEAPON_PISTOL: {"interval": 0.65, "damage": 15, "pellets": 1, "spread": 2.0, "burst": 1, "burst_delay": 0.0, "sound": "shoot", "volume_db": -13.0},
+	WEAPON_SHOTGUN: {"interval": 1.05, "damage": 9, "pellets": 5, "spread": 22.0, "burst": 1, "burst_delay": 0.0, "sound": "shotgun", "volume_db": -11.0},
+	WEAPON_RIFLE: {"interval": 0.85, "damage": 11, "pellets": 1, "spread": 4.0, "burst": 3, "burst_delay": 0.08, "sound": "rifle", "volume_db": -14.0},
+}
+## Спрайты оружия в руках (маленькие пиксель-арт PNG, нарисованы смотрящими вправо).
+const WEAPON_TEXTURE_PATHS: Dictionary = {
+	WEAPON_PISTOL: "res://assets/sprites/weapon_pistol.png",
+	WEAPON_SHOTGUN: "res://assets/sprites/weapon_shotgun.png",
+	WEAPON_RIFLE: "res://assets/sprites/weapon_rifle.png",
+}
+## Позиция оружия в руках относительно центра игрока (руки справа от тела).
+const WEAPON_HAND_OFFSET: Vector2 = Vector2(11.0, 2.0)
+## Смещение рукояти оружия влево от «острия» спрайта (пиксели).
+const WEAPON_GRIP_OFFSET_X: float = -2.0
+## Слой отрисовки оружия (поверх тела игрока, под бейджем рюкзака).
+const WEAPON_Z_INDEX: int = 1
+## Скорость доворота оружия к цели (доля остатка угла в секунду) и период
+## обновления цели прицеливания, сек.
+const WEAPON_AIM_TURN_SPEED: float = 18.0
+const WEAPON_AIM_REFRESH_INTERVAL: float = 0.15
 ## Граната: урон по площади, радиус, перезарядка, длительность вспышки.
 const GRENADE_DAMAGE: int = 80
 const GRENADE_RADIUS: float = 100.0
@@ -261,6 +288,19 @@ var _camera: Camera2D = null
 ## Вспышка света у оружия при выстреле (создаётся программно в _ready).
 var _muzzle_light: PointLight2D = null
 var _muzzle_light_tween: Tween = null
+## Оружие в руках: спрайт, поворачивается к ближайшему зомби (создаётся в _ready).
+var _weapon_sprite: Sprite2D = null
+## Текущая цель прицеливания и остаток до следующего поиска цели, сек.
+var _aim_target: Node2D = null
+var _aim_refresh_left: float = 0.0
+## Очередь автомата: сколько пуль осталось, пауза до следующей и параметры залпа.
+var _burst_shots_left: int = 0
+var _burst_delay_left: float = 0.0
+var _burst_stats: Dictionary = {}
+var _burst_weapon_id: String = ""
+var _burst_dir: Vector2 = Vector2.RIGHT
+## Базовое (без прокачки за забег) максимальное HP игрока.
+var _base_max_hp: int = 0
 
 @onready var _gather_area: Area2D = get_node_or_null("GatherArea") as Area2D
 @onready var _backpack_anchor: Node2D = get_node_or_null("Visuals/BackpackAnchor") as Node2D
@@ -276,6 +316,8 @@ func _ready() -> void:
 	_setup_gather_radius()
 	add_to_group(PLAYER_GROUP)
 	_camera = get_node_or_null("Camera2D") as Camera2D
+	# Базовое HP запоминаем до прокачки героя (+25 за уровень «Здоровье героя»).
+	_base_max_hp = max_hp
 	current_hp = max_hp
 	is_dead = false
 	_gather_timer = _setup_gather_timer()
@@ -288,6 +330,13 @@ func _ready() -> void:
 	_apply_backpack_facing()
 	_setup_drone_visual()
 	_build_muzzle_light()
+	_setup_weapon_visual()
+	# Прокачка героя и смена оружия из HUD применяются на лету.
+	if not GameManager.weapon_changed.is_connected(_on_weapon_changed):
+		GameManager.weapon_changed.connect(_on_weapon_changed)
+	if not GameManager.hero_upgrades_changed.is_connected(_on_hero_upgrades_changed):
+		GameManager.hero_upgrades_changed.connect(_on_hero_upgrades_changed)
+	_apply_hero_upgrades()
 	# Первый player_hp_changed шлём отложенно, чтобы HUD успел подключиться.
 	_announce_hp.call_deferred()
 
@@ -330,6 +379,8 @@ func _physics_process(delta: float) -> void:
 	global_position.x = clampf(global_position.x, ARENA_MIN.x, ARENA_MAX.x)
 	global_position.y = clampf(global_position.y, ARENA_MIN.y, ARENA_MAX.y)
 	_update_drone_visual(delta)
+	_update_weapon_aim(delta)
+	_update_burst(delta)
 	_update_step_sound(delta, is_dashing)
 
 
@@ -621,19 +672,22 @@ func take_resource(res_type: String) -> bool:
 
 
 ## Текущая вместимость рюкзака с учётом мета-улучшения «Рюкзак героя»
-## (GameManager: hero_capacity_bonus = +3 за уровень).
+## (GameManager: hero_capacity_bonus = +3 за уровень) и прокачки героя за забег
+## (GameManager: hero_extra_capacity = +3 за уровень).
 func get_max_capacity() -> int:
-	return max_capacity + int(GameManager.get_modifier("hero_capacity_bonus", 0))
+	return max_capacity + int(GameManager.get_modifier("hero_capacity_bonus", 0)) + int(GameManager.get_modifier("hero_extra_capacity", 0))
 
 
 func is_full() -> bool:
 	return backpack.size() >= get_max_capacity()
 
 
-## Множитель перезарядки навыков (мета-улучшение «Перезарядка навыков»):
-## −8% КД рывка и гранаты за уровень, не ниже 0.2 от базового.
+## Множитель перезарядки навыков: мета-улучшение «Перезарядка навыков» (−8% за уровень)
+## и прокачка героя за забег «Перезарядка навыков» (−10% за уровень, до −50%).
 func get_cooldown_multiplier() -> float:
-	return clampf(float(GameManager.get_modifier("ability_cooldown_mult", 1.0)), 0.05, 1.0)
+	var meta_mult: float = float(GameManager.get_modifier("ability_cooldown_mult", 1.0))
+	var hero_mult: float = float(GameManager.get_modifier("hero_cooldown_mult", 1.0))
+	return clampf(meta_mult * hero_mult, 0.05, 1.0)
 
 
 ## Полная перезарядка гранаты с учётом мета-улучшения (для HUD и логики).
@@ -685,6 +739,9 @@ func _die() -> void:
 	current_hp = 0
 	velocity = Vector2.ZERO
 	_dash_time_left = 0.0
+	# Незаконченная очередь автомата не «догоняет» после возрождения.
+	_burst_shots_left = 0
+	_burst_delay_left = 0.0
 	# Сбрасываем неразгруженный рюкзак.
 	backpack.clear()
 	_update_backpack_visuals()
@@ -828,12 +885,14 @@ func _end_invulnerability() -> void:
 	modulate.a = 1.0
 
 
-## Скрывает/показывает визуал игрока (спрайт, рюкзак, полоску HP) при смерти.
+## Скрывает/показывает визуал игрока (спрайт, рюкзак, оружие, полоску HP) при смерти.
 func _set_player_visible(show_player: bool) -> void:
 	if _sprite != null:
 		_sprite.visible = show_player
 	if _visuals != null:
 		_visuals.visible = show_player
+	if _weapon_sprite != null:
+		_weapon_sprite.visible = show_player
 	if _hp_bar != null:
 		_hp_bar.visible = show_player
 
@@ -1079,15 +1138,36 @@ func _find_nearest_enemy(radius: float) -> Node2D:
 	return best
 
 
-## Автострельба: каждые AUTO_FIRE_INTERVAL сек выстрел по ближайшему врагу в радиусе AUTO_FIRE_RANGE.
+## Параметры оружия по ключу (для неизвестного ключа — пистолет).
+func get_weapon_stats(weapon_id: String) -> Dictionary:
+	return WEAPON_STATS.get(weapon_id, WEAPON_STATS[WEAPON_PISTOL]) as Dictionary
+
+
+## Урон одной пули оружия с учётом прокачки героя (hero_damage_mult: +20% за уровень).
+func get_weapon_damage(weapon_id: String) -> int:
+	var stats: Dictionary = get_weapon_stats(weapon_id)
+	var mult: float = float(GameManager.get_modifier("hero_damage_mult", 1.0))
+	return maxi(int(round(float(stats.get("damage", 1)) * mult)), 1)
+
+
+## Интервал между выстрелами активного оружия, сек (модуль «Разведдрон» ускоряет вдвое).
+func get_weapon_fire_interval() -> float:
+	var stats: Dictionary = get_weapon_stats(GameManager.get_active_weapon())
+	var interval: float = float(stats.get("interval", 0.65))
+	if bool(GameManager.get_modifier("has_drone_module", false)):
+		interval *= 0.5
+	return interval
+
+
+## Автострельба: раз в интервал активного оружия — залп по ближайшему врагу в радиусе
+## AUTO_FIRE_RANGE. Пистолет — одиночный выстрел, дробовик — веер из 5 пуль,
+## автомат — очередь из 3 пуль (остальные досылаются в _update_burst).
 func _on_auto_fire_tick() -> void:
 	if is_dead:
 		return
-	# Модуль «Разведдрон» ускоряет автострельбу вдвое. Меняем wait_time только
-	# при фактической смене интервала, чтобы не сбрасывать фазу таймера каждый выстрел.
-	var desired_interval: float = AUTO_FIRE_INTERVAL
-	if bool(GameManager.get_modifier("has_drone_module", false)):
-		desired_interval *= 0.5
+	# Меняем wait_time только при фактической смене интервала (смена оружия,
+	# появление дрона), чтобы не сбрасывать фазу таймера каждый выстрел.
+	var desired_interval: float = get_weapon_fire_interval()
 	if _auto_fire_timer != null and not is_equal_approx(_auto_fire_timer.wait_time, desired_interval):
 		_auto_fire_timer.wait_time = desired_interval
 	if bullet_scene == null or get_parent() == null:
@@ -1095,15 +1175,153 @@ func _on_auto_fire_tick() -> void:
 	var target: Node2D = _find_nearest_enemy(AUTO_FIRE_RANGE)
 	if target == null:
 		return
+	_aim_target = target
+	var weapon_id: String = GameManager.get_active_weapon()
+	var stats: Dictionary = get_weapon_stats(weapon_id)
 	var fire_dir: Vector2 = target.global_position - global_position
-	var instance: Node = bullet_scene.instantiate()
-	get_parent().add_child(instance)
-	if instance is Node2D:
-		(instance as Node2D).global_position = global_position
-	if instance is Bullet:
-		(instance as Bullet).launch(fire_dir, AUTO_FIRE_DAMAGE)
-	_play_muzzle_light(fire_dir)
-	SoundManager.play("shoot", AUTO_FIRE_SOUND_DB, 0.08)
+	if fire_dir.length_squared() <= 0.0001:
+		fire_dir = _last_move_dir
+	_spawn_weapon_shot(stats, weapon_id, fire_dir)
+	var extra_shots: int = int(stats.get("burst", 1)) - 1
+	if extra_shots > 0:
+		_burst_shots_left = extra_shots
+		_burst_delay_left = float(stats.get("burst_delay", 0.0))
+		_burst_stats = stats
+		_burst_weapon_id = weapon_id
+		_burst_dir = fire_dir.normalized()
+
+
+## Досылает оставшиеся пули очереди (автомат): пауза burst_delay между пулями.
+func _update_burst(delta: float) -> void:
+	if _burst_shots_left <= 0:
+		return
+	if is_dead:
+		_burst_shots_left = 0
+		return
+	_burst_delay_left -= delta
+	if _burst_delay_left > 0.0:
+		return
+	_burst_shots_left -= 1
+	# Каждая пуля очереди подхватывает актуальную цель, если она ещё жива.
+	var dir: Vector2 = _burst_dir
+	if _aim_target != null and is_instance_valid(_aim_target):
+		var to_target: Vector2 = _aim_target.global_position - global_position
+		if to_target.length_squared() > 0.0001:
+			dir = to_target.normalized()
+	if not _burst_stats.is_empty():
+		_spawn_weapon_shot(_burst_stats, _burst_weapon_id, dir)
+		_burst_delay_left = float(_burst_stats.get("burst_delay", 0.0))
+
+
+## Спавнит пули одного выстрела: pellets штук с разбросом ±spread градусов вокруг base_dir.
+## Дробовик раскладывает пули веером равномерно, остальное оружие — случайный разброс.
+func _spawn_weapon_shot(stats: Dictionary, weapon_id: String, base_dir: Vector2) -> void:
+	if bullet_scene == null or get_parent() == null:
+		return
+	var pellets: int = maxi(int(stats.get("pellets", 1)), 1)
+	var spread_rad: float = deg_to_rad(float(stats.get("spread", 0.0)))
+	var damage: int = get_weapon_damage(weapon_id)
+	var dir_for_angle: Vector2 = base_dir if base_dir.length_squared() > 0.0001 else _last_move_dir
+	var base_angle: float = dir_for_angle.angle()
+	for i in pellets:
+		var angle: float = base_angle
+		if pellets > 1:
+			# Веер дробовика: от −spread до +spread равномерно.
+			angle = base_angle + spread_rad * (2.0 * float(i) / float(pellets - 1) - 1.0)
+		elif spread_rad > 0.0:
+			angle = base_angle + randf_range(-spread_rad, spread_rad)
+		var shot_dir: Vector2 = Vector2.RIGHT.rotated(angle)
+		var instance: Node = bullet_scene.instantiate()
+		get_parent().add_child(instance)
+		if instance is Node2D:
+			(instance as Node2D).global_position = global_position
+		if instance is Bullet:
+			(instance as Bullet).launch(shot_dir, damage)
+	_play_muzzle_light(base_dir)
+	var sound_name: String = str(stats.get("sound", "shoot"))
+	var sound_db: float = float(stats.get("volume_db", AUTO_FIRE_SOUND_DB))
+	SoundManager.play(sound_name, sound_db, 0.08)
+
+
+## Программно создаёт спрайт оружия в руках (дочерний Sprite2D на слое WEAPON_Z_INDEX).
+func _setup_weapon_visual() -> void:
+	if _weapon_sprite != null and is_instance_valid(_weapon_sprite):
+		return
+	_weapon_sprite = Sprite2D.new()
+	_weapon_sprite.name = "WeaponSprite"
+	_weapon_sprite.z_index = WEAPON_Z_INDEX
+	# centered = false: спрайт рисуется от точки «хвата» (offset) — удобно вращать вокруг рук.
+	_weapon_sprite.centered = false
+	_weapon_sprite.position = WEAPON_HAND_OFFSET
+	add_child(_weapon_sprite)
+	_apply_weapon_texture(GameManager.get_active_weapon())
+
+
+## Меняет текстуру оружия в руках под ключ оружия из GameManager.
+## Рукоять ставится в точку хвата: offset = (WEAPON_GRIP_OFFSET_X, -высота/2).
+func _apply_weapon_texture(weapon_id: String) -> void:
+	if _weapon_sprite == null:
+		return
+	var path: String = str(WEAPON_TEXTURE_PATHS.get(weapon_id, WEAPON_TEXTURE_PATHS[WEAPON_PISTOL]))
+	var texture: Texture2D = load(path) as Texture2D
+	_weapon_sprite.texture = texture
+	if texture != null:
+		_weapon_sprite.offset = Vector2(WEAPON_GRIP_OFFSET_X, -float(texture.get_height()) * 0.5)
+
+
+## HUD купил/выбрал другое оружие: обновляем спрайт и сбрасываем незаконченную очередь.
+func _on_weapon_changed(weapon_id: String) -> void:
+	_apply_weapon_texture(weapon_id)
+	_burst_shots_left = 0
+	_burst_delay_left = 0.0
+
+
+## Прокачка героя изменилась (окно «Герой» в HUD): применяем бонусы к игроку на лету.
+func _on_hero_upgrades_changed(_upgrades: Dictionary) -> void:
+	_apply_hero_upgrades()
+
+
+## Применяет «Здоровье героя» (hero_hp_bonus: +25 макс. HP за уровень).
+## Прибавка сразу лечит на ту же величину, чтобы игрок не оставался с «дыркой» в HP.
+func _apply_hero_upgrades() -> void:
+	if _base_max_hp <= 0:
+		return
+	var bonus: int = int(GameManager.get_modifier("hero_hp_bonus", 0))
+	var new_max: int = _base_max_hp + bonus
+	if new_max == max_hp:
+		return
+	var delta_hp: int = new_max - max_hp
+	max_hp = new_max
+	if delta_hp > 0 and not is_dead:
+		current_hp = mini(current_hp + delta_hp, max_hp)
+	current_hp = mini(current_hp, max_hp)
+	_refresh_hp_bar()
+	player_hp_changed.emit(current_hp, max_hp)
+
+
+## Прицеливание оружия в руках: плавно доворачивает спрайт к ближайшему зомби
+## (нет цели — по направлению движения). flip_v удерживает оружие «не вверх ногами»
+## при прицеливании влево.
+func _update_weapon_aim(delta: float) -> void:
+	if _weapon_sprite == null:
+		return
+	_aim_refresh_left -= delta
+	if _aim_refresh_left <= 0.0:
+		_aim_refresh_left = WEAPON_AIM_REFRESH_INTERVAL
+		_aim_target = _find_nearest_enemy(AUTO_FIRE_RANGE)
+	# Рукоять всегда в руках: при развороте персонажа влево зеркалим позицию оружия.
+	var facing_left: bool = _sprite != null and _sprite.flip_h
+	_weapon_sprite.position = Vector2(-WEAPON_HAND_OFFSET.x if facing_left else WEAPON_HAND_OFFSET.x, WEAPON_HAND_OFFSET.y)
+	var aim_dir: Vector2 = _last_move_dir
+	if _aim_target != null and is_instance_valid(_aim_target):
+		var to_target: Vector2 = _aim_target.global_position - global_position
+		if to_target.length_squared() > 0.0001:
+			aim_dir = to_target.normalized()
+	if aim_dir.length_squared() <= 0.0001:
+		return
+	var target_angle: float = aim_dir.angle()
+	_weapon_sprite.rotation = lerp_angle(_weapon_sprite.rotation, target_angle, clampf(WEAPON_AIM_TURN_SPEED * delta, 0.0, 1.0))
+	_weapon_sprite.flip_v = absf(_weapon_sprite.rotation) > PI * 0.5
 
 
 ## Создаёт PointLight2D вспышки у оружия (радиальный градиент, аддитивный режим).
@@ -1174,7 +1392,7 @@ func _setup_auto_fire_timer() -> Timer:
 		timer = Timer.new()
 		timer.name = "AutoFireTimer"
 		add_child(timer)
-	timer.wait_time = AUTO_FIRE_INTERVAL
+	timer.wait_time = get_weapon_fire_interval()
 	timer.one_shot = false
 	timer.autostart = true
 	# autostart читается только при входе в дерево (в _ready таймера), поэтому стартуем явно.
