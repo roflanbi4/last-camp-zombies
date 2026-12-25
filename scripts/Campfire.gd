@@ -138,29 +138,17 @@ const BUILD_ZONE_GROUP: String = "build_zone"
 ##   Доп. пулемёт СВ (145, −75)     — зеркально ловушке слева.
 ## Минимальный зазор между центрами любых двух слотов — 95.0 px
 ## (пулемёт (0, −135) ↔ северная баррикада (0, −230)).
-## Имена — реальные имена узлов сцены Main.tscn (StorageZone, BuildWorkerTent,
-## BuildElectricTrap и т.д.).
+## Ключ "nodes" — варианты имён узла в Main.tscn (основное и альтернативное:
+## StorageZone/Storage, BuildWorkerTent/BuildWorker, BuildElectricTrap/BuildTrap).
+## Берётся первый существующий в сцене; отсутствующие узлы молча пропускаются.
 const BASE_LAYOUT: Array[Dictionary] = [
-	{"node": "StorageZone", "offset": Vector2(-85.0, 10.0)},
-	{"node": "BuildWorkerTent", "offset": Vector2(-125.0, 120.0)},
-	{"node": "BuildWorkshop", "offset": Vector2(125.0, 120.0)},
-	{"node": "BuildMachineGun", "offset": Vector2(0.0, -135.0)},
-	{"node": "BuildFlamethrower", "offset": Vector2(0.0, 145.0)},
-	{"node": "BuildElectricTrap", "offset": Vector2(-145.0, -75.0)},
-	{"node": "BuildBarricade", "offset": Vector2(225.0, 10.0)},
-]
-## Симметричные позиции уже существующих узлов базы (альтернативные имена
-## узлов в Main.tscn: Storage, BuildWorker, BuildTrap и т.д.). Смещения — от
-## Костра, px; раскладывает _arrange_existing_base_nodes(). Отсутствующие узлы
-## молча пропускаются.
-const EXISTING_BASE_NODES_LAYOUT: Array[Dictionary] = [
-	{"node": "Storage", "offset": Vector2(-85.0, 10.0)},
-	{"node": "BuildWorker", "offset": Vector2(-125.0, 120.0)},
-	{"node": "BuildWorkshop", "offset": Vector2(125.0, 120.0)},
-	{"node": "BuildMachineGun", "offset": Vector2(0.0, -135.0)},
-	{"node": "BuildFlamethrower", "offset": Vector2(0.0, 145.0)},
-	{"node": "BuildTrap", "offset": Vector2(-145.0, -75.0)},
-	{"node": "BuildBarricade", "offset": Vector2(225.0, 10.0)},
+	{"nodes": ["StorageZone", "Storage"], "offset": Vector2(-85.0, 10.0)},
+	{"nodes": ["BuildWorkerTent", "BuildWorker"], "offset": Vector2(-125.0, 120.0)},
+	{"nodes": ["BuildWorkshop"], "offset": Vector2(125.0, 120.0)},
+	{"nodes": ["BuildMachineGun"], "offset": Vector2(0.0, -135.0)},
+	{"nodes": ["BuildFlamethrower"], "offset": Vector2(0.0, 145.0)},
+	{"nodes": ["BuildElectricTrap", "BuildTrap"], "offset": Vector2(-145.0, -75.0)},
+	{"nodes": ["BuildBarricade"], "offset": Vector2(225.0, 10.0)},
 ]
 ## Смещения 3 дополнительных слотов (замыкают круговую оборону).
 ## Восточный пулемёт (145, −75) — зеркало ловушки слева; западная баррикада
@@ -313,7 +301,6 @@ func _ready() -> void:
 	# детей, и add_child/смена позиций соседей там недопустимы.
 	_build_base_lamps()
 	_apply_base_layout.call_deferred()
-	_arrange_existing_base_nodes.call_deferred()
 	_build_halo()
 	_build_sparks()
 	# Мета-бонус HP из GameManager (campfire_hp_lvl) применяется к забегу.
@@ -519,35 +506,23 @@ func _apply_base_layout() -> void:
 
 
 ## Ставит существующие узлы базы (склад, палатка рабочего, мастерская, турели,
-## ловушка, баррикада) на смещения BASE_LAYOUT от Костра. Отсутствующие в сцене
-## узлы молча пропускаются (.tscn не меняется — двигаем только то, что есть).
+## ловушка, баррикада) на смещения BASE_LAYOUT от Костра. Для каждой записи
+## перебираются оба варианта имени узла (StorageZone/Storage, BuildWorkerTent/
+## BuildWorker, BuildElectricTrap/BuildTrap) — берётся первый существующий.
+## Отсутствующие в сцене узлы молча пропускаются (.tscn не меняется).
 func _align_scene_nodes(parent_node: Node) -> void:
 	for entry in BASE_LAYOUT:
-		var node_name: String = String(entry["node"])
+		var names: Array = entry["nodes"] as Array
 		var offset: Vector2 = entry["offset"]
-		var node: Node = parent_node.get_node_or_null(node_name)
-		if node == null or not (node is Node2D):
+		var node: Node2D = null
+		for raw_name in names:
+			var found: Node = parent_node.get_node_or_null(String(raw_name))
+			if found != null and found is Node2D:
+				node = found as Node2D
+				break
+		if node == null:
 			continue
-		(node as Node2D).global_position = global_position + offset
-
-
-## Ставит уже существующие в родителе (Main.tscn) узлы базы на симметричные
-## позиции EXISTING_BASE_NODES_LAYOUT относительно global_position Костра:
-## Storage, BuildWorker, BuildWorkshop, BuildMachineGun, BuildFlamethrower,
-## BuildTrap, BuildBarricade. Отсутствующие узлы молча пропускаются.
-## Вызывается отложенно (call_deferred) из _ready, чтобы не менять позиции
-## соседей во время настройки детей родителем.
-func _arrange_existing_base_nodes() -> void:
-	var parent_node: Node = get_parent()
-	if parent_node == null or not is_instance_valid(parent_node) or not (parent_node is Node2D):
-		return
-	for entry in EXISTING_BASE_NODES_LAYOUT:
-		var node_name: String = String(entry["node"])
-		var offset: Vector2 = entry["offset"]
-		var node: Node = parent_node.get_node_or_null(node_name)
-		if node == null or not (node is Node2D):
-			continue
-		(node as Node2D).global_position = global_position + offset
+		node.global_position = global_position + offset
 
 
 ## Пакет 5/6: планирует 3 дополнительных слота обороны по фиксированным

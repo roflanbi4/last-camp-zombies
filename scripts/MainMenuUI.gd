@@ -376,6 +376,9 @@ func _on_upgrade_pressed(upgrade_id: String) -> void:
 
 ## Новый забег: обнуляем ресурсы, применяем мета-бонусы, перезапускаем цикл дня.
 func _on_play_pressed() -> void:
+	# Цены построек (турели, баррикады, рабочие) сбрасываются к стартовым
+	# при каждом новом забеге (в т.ч. после паузы/поражения).
+	BuildZone.reset_build_counts()
 	GameManager.start_new_run()
 	DayNightManager.reset_cycle()
 	visible = false
