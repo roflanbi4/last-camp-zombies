@@ -48,6 +48,10 @@ const WALK_BOB_ANGLE: float = 0.12
 const WALK_BOB_RETURN_SPEED: float = 16.0
 const WOOD_COLOR: Color = Color(0.541, 0.353, 0.169)
 const SCRAP_COLOR: Color = Color(0.604, 0.639, 0.678)
+## Громкость звука добычи рабочего (дБ), та же, что у ResourceNode.MINE_SOUND_DB.
+## Проигрывается позиционно через SoundManager.play_at(): далёкие рабочие
+## (дальше 650 px от игрока) не слышны, ближе — плавно затухают.
+const MINE_SOUND_DB: float = -8.0
 ## Всплывающий текст «+1» при сдаче ресурса на склад: цвет по типу и смещение над складом.
 const WOOD_DELIVER_TEXT_COLOR: Color = Color(0.85, 0.6, 0.35)
 const SCRAP_DELIVER_TEXT_COLOR: Color = Color(0.75, 0.8, 0.85)
@@ -255,11 +259,17 @@ func _on_gather_tick() -> void:
 	if not _is_target_valid():
 		_return_or_idle()
 		return
-	var extracted: int = _target_resource.mine(mine_power)
+	# Звук добычи проигрываем сами (позиционно, см. play_at), поэтому у узла
+	# отключаем обычный звук, чтобы не было двойного воспроизведения.
+	var extracted: int = _target_resource.mine(mine_power, false)
 	if extracted <= 0:
 		return
 	# Кладём в рюкзак тип именно добытого узла (wood или scrap), а не job_type.
 	var res_type: String = _target_resource.get_resource_type()
+	SoundManager.play_at(
+		"clank" if res_type == GameManager.RES_SCRAP else "chop",
+		_target_resource.global_position,
+		MINE_SOUND_DB)
 	for _i in extracted:
 		if backpack.size() >= get_max_capacity():
 			break

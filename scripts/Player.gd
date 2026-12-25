@@ -526,7 +526,7 @@ func try_dash() -> bool:
 	else:
 		_dash_dir = Vector2.RIGHT
 	_dash_time_left = DASH_DURATION
-	_dash_cooldown_left = DASH_COOLDOWN
+	_dash_cooldown_left = get_dash_cooldown_total()
 	_dash_ghost_timer = 0.0
 	_spawn_dash_ghost()
 	SoundManager.play("dash", DASH_SOUND_DB, 0.05)
@@ -620,8 +620,30 @@ func take_resource(res_type: String) -> bool:
 	return true
 
 
+## Текущая вместимость рюкзака с учётом мета-улучшения «Рюкзак героя»
+## (GameManager: hero_capacity_bonus = +3 за уровень).
+func get_max_capacity() -> int:
+	return max_capacity + int(GameManager.get_modifier("hero_capacity_bonus", 0))
+
+
 func is_full() -> bool:
-	return backpack.size() >= max_capacity
+	return backpack.size() >= get_max_capacity()
+
+
+## Множитель перезарядки навыков (мета-улучшение «Перезарядка навыков»):
+## −8% КД рывка и гранаты за уровень, не ниже 0.2 от базового.
+func get_cooldown_multiplier() -> float:
+	return clampf(float(GameManager.get_modifier("ability_cooldown_mult", 1.0)), 0.05, 1.0)
+
+
+## Полная перезарядка гранаты с учётом мета-улучшения (для HUD и логики).
+func get_grenade_cooldown_total() -> float:
+	return GRENADE_COOLDOWN * get_cooldown_multiplier()
+
+
+## Полная перезарядка рывка с учётом мета-улучшения (для HUD и логики).
+func get_dash_cooldown_total() -> float:
+	return DASH_COOLDOWN * get_cooldown_multiplier()
 
 
 # --- Здоровье / смерть / возрождение ----------------------------------------
@@ -914,7 +936,7 @@ func get_dash_cooldown_left() -> float:
 func throw_grenade() -> bool:
 	if is_dead or not has_grenade_module() or _grenade_cooldown_left > 0.0:
 		return false
-	_grenade_cooldown_left = GRENADE_COOLDOWN
+	_grenade_cooldown_left = get_grenade_cooldown_total()
 	var center: Vector2 = _get_grenade_target()
 	var radius_sq: float = GRENADE_RADIUS * GRENADE_RADIUS
 	for node in get_tree().get_nodes_in_group(ENEMIES_GROUP):
@@ -1181,10 +1203,11 @@ func _update_backpack_visuals() -> void:
 	var icon_key: String = _badge_icon_key(wood_count, scrap_count)
 	if icon_key != _backpack_badge_icon_key:
 		_set_backpack_badge_icons(icon_key)
+	var capacity: int = get_max_capacity()
 	if wood_count > 0 and scrap_count > 0:
-		_backpack_badge_label.text = "%d+%d/%d" % [wood_count, scrap_count, max_capacity]
+		_backpack_badge_label.text = "%d+%d/%d" % [wood_count, scrap_count, capacity]
 	else:
-		_backpack_badge_label.text = "%d/%d" % [backpack.size(), max_capacity]
+		_backpack_badge_label.text = "%d/%d" % [backpack.size(), capacity]
 	_layout_backpack_badge()
 
 

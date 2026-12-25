@@ -525,14 +525,20 @@ func _make_lamp_light_texture() -> GradientTexture2D:
 
 
 ## Применяет урон. Значения <= 0 и повторный урон после разрушения игнорируются.
+## Мета-улучшение «Укрепление Костра» (campfire_damage_reduction, −8% за уровень,
+## до −40% на 5 уровнях) снижает входящий урон, но не менее 1 единицы.
 func take_damage(amount: int) -> void:
 	if _is_destroyed or amount <= 0:
 		return
-	current_hp = maxi(current_hp - amount, 0)
+	var reduction: float = clampf(float(GameManager.get_modifier("campfire_damage_reduction", 0.0)), 0.0, 0.9)
+	var final_amount: int = amount
+	if reduction > 0.0:
+		final_amount = maxi(1, roundi(float(amount) * (1.0 - reduction)))
+	current_hp = maxi(current_hp - final_amount, 0)
 	_play_hit_feedback()
 	_refresh_hp_bar()
 	hp_changed.emit(current_hp, max_hp)
-	damaged.emit(amount)
+	damaged.emit(final_amount)
 	# Учёт для бонуса «Идеальная оборона»: ночь с уроном по Костру бонус не даёт.
 	DayNightManager.notify_campfire_damaged()
 	_try_trigger_shockwave()

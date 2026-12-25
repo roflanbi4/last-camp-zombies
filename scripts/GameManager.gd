@@ -63,13 +63,28 @@ const META_UPGRADE_IDS: Array[String] = [
 	"campfire_hp_lvl",
 	"global_damage_lvl",
 	"worker_speed_lvl",
+	"hero_capacity_lvl",
+	"start_scrap_lvl",
+	"player_speed_lvl",
+	"ability_cooldown_lvl",
+	"campfire_armor_lvl",
 ]
+## Максимальные уровни для отдельных улучшений (0/отсутствие = без лимита).
+## «Укрепление Костра» ограничено 5 уровнями (−8% урона за уровень, до −40%).
+const META_MAX_LEVELS: Dictionary = {
+	"campfire_armor_lvl": 5,
+}
 signal meta_upgrades_changed(upgrades: Dictionary)
 var meta_upgrades: Dictionary = {
 	"start_wood_lvl": 0,
 	"campfire_hp_lvl": 0,
 	"global_damage_lvl": 0,
 	"worker_speed_lvl": 0,
+	"hero_capacity_lvl": 0,
+	"start_scrap_lvl": 0,
+	"player_speed_lvl": 0,
+	"ability_cooldown_lvl": 0,
+	"campfire_armor_lvl": 0,
 }
 
 ## Ключи модулей (активные предметы из ящиков и карточек).
@@ -88,6 +103,11 @@ const DEFAULT_MODIFIERS: Dictionary = {
 	"has_drone_module": false,
 	"campfire_hp_bonus": 0,
 	"start_wood_bonus": 0,
+	# Мета-улучшения (переносятся из meta_upgrades в _apply_meta_bonuses).
+	"start_scrap_bonus": 0,
+	"hero_capacity_bonus": 0,
+	"ability_cooldown_mult": 1.0,
+	"campfire_damage_reduction": 0.0,
 	# Карточки-синергии (уникальные, берутся один раз).
 	"incendiary_ammo": false,
 	"scavenger_magnet": false,
@@ -157,16 +177,45 @@ func reset_run_modifiers() -> void:
 ## start_wood_lvl -> стартовое дерево (+30 за уровень, выдаётся сразу);
 ## campfire_hp_lvl -> campfire_hp_bonus (+50 HP за уровень, читает Campfire.gd);
 ## global_damage_lvl -> turret_damage_mult (+10% за уровень);
-## worker_speed_lvl -> worker_speed_mult (+8% за уровень).
+## worker_speed_lvl -> worker_speed_mult (+8% за уровень);
+## hero_capacity_lvl -> hero_capacity_bonus (+3 вместимости рюкзака героя);
+## start_scrap_lvl -> стартовый лом (+5 за уровень, выдаётся сразу);
+## player_speed_lvl -> player_speed_mult (+6% скорости бега игрока);
+## ability_cooldown_lvl -> ability_cooldown_mult (−8% КД рывка и гранаты);
+## campfire_armor_lvl -> campfire_damage_reduction (−8% урона по Костру, макс. 5 ур.).
 func _apply_meta_bonuses() -> void:
 	var dmg_lvl: int = int(meta_upgrades["global_damage_lvl"])
-	var speed_lvl: int = int(meta_upgrades["worker_speed_lvl"])
+	var worker_speed_lvl: int = int(meta_upgrades["worker_speed_lvl"])
 	modifiers["turret_damage_mult"] = float(modifiers["turret_damage_mult"]) * (1.0 + 0.1 * dmg_lvl)
-	modifiers["worker_speed_mult"] = float(modifiers["worker_speed_mult"]) * (1.0 + 0.08 * speed_lvl)
+	modifiers["worker_speed_mult"] = float(modifiers["worker_speed_mult"]) * (1.0 + 0.08 * worker_speed_lvl)
 	modifiers["campfire_hp_bonus"] = int(meta_upgrades["campfire_hp_lvl"]) * 50
 	var start_wood: int = int(meta_upgrades["start_wood_lvl"]) * 30
 	modifiers["start_wood_bonus"] = start_wood
 	add_resource(RES_WOOD, start_wood)
+	# --- 5 новых улучшений ---
+	modifiers["hero_capacity_bonus"] = int(meta_upgrades["hero_capacity_lvl"]) * 3
+	var start_scrap: int = int(meta_upgrades["start_scrap_lvl"]) * 5
+	modifiers["start_scrap_bonus"] = start_scrap
+	add_resource(RES_SCRAP, start_scrap)
+	var player_speed_lvl: int = int(meta_upgrades["player_speed_lvl"])
+	modifiers["player_speed_mult"] = float(modifiers["player_speed_mult"]) * (1.0 + 0.06 * player_speed_lvl)
+	var cooldown_lvl: int = int(meta_upgrades["ability_cooldown_lvl"])
+	modifiers["ability_cooldown_mult"] = clampf(1.0 - 0.08 * float(cooldown_lvl), 0.2, 1.0)
+	var armor_lvl: int = mini(int(meta_upgrades["campfire_armor_lvl"]), get_meta_max_level("campfire_armor_lvl"))
+	modifiers["campfire_damage_reduction"] = clampf(0.08 * float(armor_lvl), 0.0, 0.4)
+
+
+## Максимальный уровень мета-улучшения (0 — без ограничения).
+func get_meta_max_level(upgrade_id: String) -> int:
+	return int(META_MAX_LEVELS.get(upgrade_id, 0))
+
+
+## Достигнут ли максимальный уровень улучшения (для ограниченных улучшений).
+func is_meta_maxed(upgrade_id: String) -> bool:
+	var max_lvl: int = get_meta_max_level(upgrade_id)
+	if max_lvl <= 0:
+		return false
+	return int(meta_upgrades.get(upgrade_id, 0)) >= max_lvl
 
 
 ## Стоимость следующего уровня улучшения в шестерёнках.
@@ -178,6 +227,8 @@ func get_meta_cost(upgrade_id: String) -> int:
 func buy_meta_upgrade(upgrade_id: String) -> bool:
 	if not META_UPGRADE_IDS.has(upgrade_id):
 		push_warning("GameManager.buy_meta_upgrade(): неизвестное улучшение '%s'." % upgrade_id)
+		return false
+	if is_meta_maxed(upgrade_id):
 		return false
 	var cost: int = get_meta_cost(upgrade_id)
 	if gears < cost:

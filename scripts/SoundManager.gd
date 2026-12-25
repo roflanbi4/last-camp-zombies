@@ -55,6 +55,14 @@ const CUT_FADE_OFFSET_DB: float = -30.0
 const CAMPFIRE_LOOP_NAME: String = "campfire_loop"
 const CAMPFIRE_AMBIENCE_NAME: String = "CampfireAmbience"
 const CAMPFIRE_AMBIENCE_DB: float = -23.0
+## Позиционный звук (play_at): до HEAR_DISTANCE_MIN (120 px) от игрока звук
+## играет в полную громкость, дальше плавно затухает до HEAR_DISTANCE_MIN_DB
+## (-24 дБ) на HEAR_DISTANCE_MAX (650 px), а за пределами 650 px не играет вовсе.
+const HEAR_DISTANCE_MIN: float = 120.0
+const HEAR_DISTANCE_MAX: float = 650.0
+const HEAR_DISTANCE_MIN_DB: float = -24.0
+## Группа игрока (по ней play_at() считает дистанцию до источника звука).
+const PLAYER_GROUP: String = "player"
 
 ## Металлические партиалы для звона (частоты, скорости затухания, амплитуды).
 const CLANK_FREQS: Array[float] = [740.0, 1187.0, 1723.0, 2460.0]
@@ -118,6 +126,26 @@ func play(sound_name: String, volume_db: float = 0.0, pitch_variation: float = 0
 	else:
 		player.play()
 	_apply_cut_if_needed(sound_name, player, final_volume_db)
+
+
+## Позиционный звук: громкость зависит от расстояния от игрока (группа "player")
+## до мировой точки world_pos. Дальше HEAR_DISTANCE_MAX (650 px) звук не играет
+## совсем; в пределах 120..650 px громкость плавно падает до -24 дБ; ближе
+## 120 px звук играет в полную громкость. pitch_variation — разброс тона (±доля).
+func play_at(sound_name: String, world_pos: Vector2, volume_db: float = 0.0, pitch_variation: float = 0.08) -> void:
+	if is_master_muted():
+		return
+	var attenuation_db: float = 0.0
+	if is_inside_tree():
+		var player: Node = get_tree().get_first_node_in_group(PLAYER_GROUP)
+		if player is Node2D:
+			var dist: float = (player as Node2D).global_position.distance_to(world_pos)
+			if dist > HEAR_DISTANCE_MAX:
+				return
+			if dist > HEAR_DISTANCE_MIN:
+				var t: float = clampf((dist - HEAR_DISTANCE_MIN) / (HEAR_DISTANCE_MAX - HEAR_DISTANCE_MIN), 0.0, 1.0)
+				attenuation_db = lerpf(0.0, HEAR_DISTANCE_MIN_DB, t)
+	play(sound_name, volume_db + attenuation_db, pitch_variation)
 
 
 ## Есть ли звук с таким именем (для проверок/тестов).

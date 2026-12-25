@@ -84,13 +84,15 @@ func _apply_resource_texture() -> void:
 
 
 ## Публичный API добычи. Возвращает фактически добытое количество (0..power).
-func mine(power: int) -> int:
+## play_sound = false — вызывающий (например, Worker) сам проигрывает
+## позиционный звук через SoundManager.play_at(), чтобы не было дубля.
+func mine(power: int, play_sound: bool = true) -> int:
 	if _is_depleted or power <= 0:
 		return 0
 	var extracted: int = mini(power, _current_amount)
 	_current_amount -= extracted
 	_play_hit_animation()
-	_play_mine_feedback(extracted)
+	_play_mine_feedback(extracted, play_sound)
 	if _current_amount <= 0:
 		_deplete()
 	return extracted
@@ -98,13 +100,14 @@ func mine(power: int) -> int:
 
 ## Фидбек добычи: всплывающий «+N» над узлом и ретро-звук удара
 ## (топор по дереву для wood, звон по металлу для scrap).
-func _play_mine_feedback(extracted: int) -> void:
+func _play_mine_feedback(extracted: int, play_sound: bool = true) -> void:
 	if extracted <= 0:
 		return
 	var is_scrap: bool = resource_type == "scrap"
 	var color: Color = FLOAT_SCRAP_COLOR if is_scrap else FLOAT_WOOD_COLOR
 	FloatingText.spawn(get_parent(), global_position + Vector2(0.0, FLOAT_OFFSET_Y), "+%d" % extracted, color)
-	SoundManager.play("clank" if is_scrap else "chop", MINE_SOUND_DB)
+	if play_sound:
+		SoundManager.play("clank" if is_scrap else "chop", MINE_SOUND_DB)
 	_emit_chips()
 
 

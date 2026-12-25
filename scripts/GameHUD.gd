@@ -12,9 +12,10 @@ extends CanvasLayer
 const PLAYER_GROUP: String = "player"
 const CAMPFIRE_GROUP: String = "campfire"
 
-## Джойстик: размер базы, радиус ручки, мёртвая зона (доля радиуса), отступ от края.
-const JOY_SIZE: float = 200.0
-const JOY_KNOB_RADIUS: float = 44.0
+## Джойстик: размер базы (230x230 на сенсорных экранах — удобно для пальца),
+## радиус ручки 50 px, мёртвая зона (доля радиуса), отступ от края.
+const JOY_SIZE: float = 230.0
+const JOY_KNOB_RADIUS: float = 50.0
 const JOY_DEADZONE: float = 0.15
 const EDGE_MARGIN: float = 24.0
 ## Отступ базы джойстика от левого и нижнего края экрана (px): стик сдвинут
@@ -27,10 +28,11 @@ const JOY_FLOAT_ZONE_MAX_X: float = 0.45
 const JOY_FLOAT_ZONE_MIN_Y: float = 0.35
 ## Время плавного переноса базы джойстика под палец, сек.
 const JOY_FLOAT_MOVE_TIME: float = 0.08
-## Размер кнопок действий (уменьшены на ~25% от 200x64).
-const BUTTON_SIZE: Vector2 = Vector2(150.0, 48.0)
-## Шрифт кнопок действий (13 px вместо прежних 18 px).
-const BUTTON_FONT_SIZE: int = 13
+## Размер кнопок действий: увеличены на ~36% по ширине и высоте от 150x48,
+## чтобы по ним было легко попадать пальцем на телефоне (204x66).
+const BUTTON_SIZE: Vector2 = Vector2(204.0, 66.0)
+## Шрифт кнопок действий (крупный, 18 px — читается на телефоне).
+const BUTTON_FONT_SIZE: int = 18
 ## Полоса прогресса перезарядки гранаты внутри кнопки (px от краёв кнопки).
 const GRENADE_BAR_HEIGHT: float = 6.0
 const GRENADE_BAR_MARGIN_H: float = 8.0
@@ -118,10 +120,11 @@ const PAUSE_MENU_VOLUME_SLIDER_WIDTH: float = 180.0
 ## Ниже этого значения ползунка шина Master глушится (тишина).
 const PAUSE_MENU_VOLUME_MUTE_THRESHOLD: float = 0.01
 ## Кнопка рывка (мобильная): подпись, текст перезарядки, размер и шрифт.
+## Размер увеличен минимум на 35% (было 150x40) с крупным шрифтом 18 px.
 const DASH_BUTTON_TEXT: String = "Рывок [Shift]"
 const DASH_BUTTON_COOLDOWN_TEXT: String = "Рывок: %.1fс"
-const DASH_BUTTON_SIZE: Vector2 = Vector2(150.0, 40.0)
-const DASH_BUTTON_FONT_SIZE: int = 12
+const DASH_BUTTON_SIZE: Vector2 = Vector2(204.0, 66.0)
+const DASH_BUTTON_FONT_SIZE: int = 18
 ## Полоса здоровья Костра: ярко-оранжевая заливка с тёмной окантовкой.
 const HP_BAR_BG_COLOR: Color = Color(0.08, 0.09, 0.11, 0.95)
 const HP_BAR_BORDER_COLOR: Color = Color(0.0, 0.0, 0.0, 0.9)
@@ -2036,7 +2039,7 @@ func _refresh_grenade_button() -> void:
 func _refresh_grenade_progress(cooldown: float) -> void:
 	if _grenade_progress == null:
 		return
-	var total: float = maxf(Player.GRENADE_COOLDOWN, 0.01)
+	var total: float = maxf(Player.GRENADE_COOLDOWN * float(GameManager.get_modifier("ability_cooldown_mult", 1.0)), 0.01)
 	var ready_ratio: float = 1.0 - clampf(cooldown / total, 0.0, 1.0)
 	_grenade_progress.value = ready_ratio
 	var is_ready: bool = cooldown <= 0.0
@@ -2070,7 +2073,7 @@ func _refresh_dash_button() -> void:
 func _refresh_dash_progress(cooldown: float) -> void:
 	if _dash_progress == null:
 		return
-	var total: float = maxf(Player.DASH_COOLDOWN, 0.01)
+	var total: float = maxf(Player.DASH_COOLDOWN * float(GameManager.get_modifier("ability_cooldown_mult", 1.0)), 0.01)
 	var ready_ratio: float = 1.0 - clampf(cooldown / total, 0.0, 1.0)
 	_dash_progress.value = ready_ratio
 	var is_ready: bool = cooldown <= 0.0

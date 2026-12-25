@@ -56,6 +56,11 @@ const UPGRADE_INFO: Array = [
 	["campfire_hp_lvl", "Прочность костра", "+50 HP костра"],
 	["global_damage_lvl", "Урон турелей", "+10% урона турелей"],
 	["worker_speed_lvl", "Скорость рабочих", "+8% скорости рабочих"],
+	["hero_capacity_lvl", "Рюкзак героя", "+3 вместимости рюкзака"],
+	["start_scrap_lvl", "Стартовый лом", "+5 лома в начале забега"],
+	["player_speed_lvl", "Скорость бега", "+6% скорости игрока"],
+	["ability_cooldown_lvl", "Перезарядка навыков", "-8% КД рывка и гранаты"],
+	["campfire_armor_lvl", "Укрепление Костра", "-8% урона по Костру (макс. 5 ур.)"],
 ]
 
 ## Сигнал нажатия «ИГРАТЬ» (на случай, если нужна внешняя логика).
@@ -339,8 +344,14 @@ func _refresh_all() -> void:
 		var lvl: int = int(GameManager.meta_upgrades.get(upgrade_id, 0))
 		var cost: int = GameManager.get_meta_cost(upgrade_id)
 		var button: Button = _upgrade_buttons[upgrade_id] as Button
-		button.text = "%s  •  ур. %d  •  %d шест." % [info[1], lvl, cost]
-		button.disabled = GameManager.gears < cost
+		var max_lvl: int = GameManager.get_meta_max_level(upgrade_id)
+		if max_lvl > 0 and lvl >= max_lvl:
+			# Ограниченное улучшение на максимуме — кнопка заблокирована.
+			button.text = "%s  •  ур. %d/%d  •  МАКС" % [info[1], lvl, max_lvl]
+			button.disabled = true
+		else:
+			button.text = "%s  •  ур. %d  •  %d шест." % [info[1], lvl, cost]
+			button.disabled = GameManager.gears < cost
 	_refresh_achievements()
 
 

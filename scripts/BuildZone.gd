@@ -22,8 +22,16 @@ extends Area2D
 const PLAYER_LAYER_BIT: int = 2
 const BUILD_ZONE_GROUP: String = "build_zone"
 
-## Интервал плавного списания ресурсов, сек.
-const PAY_INTERVAL: float = 0.1
+## Интервал списания ресурсов на 1-м уровне, сек (базовый).
+const PAY_INTERVAL: float = 0.16
+## Минимальный (самый быстрый) интервал списания на высоких уровнях/ценах, сек.
+const PAY_INTERVAL_MIN: float = 0.06
+## Шаг ускорения списания за каждый уровень здания и за каждые порог цены, сек.
+const PAY_INTERVAL_STEP: float = 0.02
+## Суммарная цена, с которой за один тик списывается 2 единицы ресурса.
+const BULK_PAY_THRESHOLD_2: int = 30
+## Суммарная цена, с которой за один тик списывается 3 единицы ресурса.
+const BULK_PAY_THRESHOLD_3: int = 60
 ## Задержка перед началом списания ресурсов после входа в зону, сек.
 ## Защита от случайной траты: ресурсы тратятся только после 0.65с в зоне.
 const START_DELAY: float = 0.65
@@ -314,6 +322,37 @@ func get_built_instance() -> Node:
 	return _built_instance
 
 
+## Суммарная цена текущего уровня (wood + scrap) — по ней ускоряется оплата.
+func get_total_cost() -> int:
+	return get_wood_cost() + get_scrap_cost()
+
+
+## Уровень для расчёта скорости оплаты: до первой постройки считаем 1-м.
+func _get_pay_level() -> int:
+	return maxi(_building_level, 1)
+
+
+## Интервал списания ресурсов: 0.16 с на 1-м уровне и −0.02 с за каждый
+## следующий уровень здания и за каждые 30 единиц суммарной цены, но не
+## быстрее PAY_INTERVAL_MIN (0.06 с), чтобы прокачка высоких уровней не тянулась.
+func get_pay_interval() -> float:
+	var level_steps: int = maxi(_get_pay_level() - 1, 0)
+	var price_steps: int = int(get_total_cost() / BULK_PAY_THRESHOLD_2)
+	var steps: int = level_steps + price_steps
+	return maxf(PAY_INTERVAL_MIN, PAY_INTERVAL - PAY_INTERVAL_STEP * float(steps))
+
+
+## Сколько единиц ресурса списывается за один тик оплаты: 1 при цене < 30,
+## 2 при цене >= 30 и 3 при цене >= 60 (быстрая прокачка высоких уровней).
+func get_pay_per_tick() -> int:
+	var total: int = get_total_cost()
+	if total >= BULK_PAY_THRESHOLD_3:
+		return 3
+	if total >= BULK_PAY_THRESHOLD_2:
+		return 2
+	return 1
+
+
 # --- Зона / таймер ----------------------------------------------------------
 
 func _on_body_entered(body: Node2D) -> void:
@@ -364,12 +403,15 @@ func _on_delay_finished() -> void:
 	if _is_completed or not _player_inside:
 		return
 	if _pay_timer != null and _pay_timer.is_stopped():
+		# Интервал зависит от уровня здания и цены — обновляем перед запуском.
+		_pay_timer.wait_time = get_pay_interval()
 		_pay_timer.start()
 
 
-## Один тик оплаты: списывает не более 1 единицы ресурса за такт.
-## Оплата независимая: если дерево ещё нужно и оно есть — списываем дерево;
-## иначе (дерева нет или оно уже оплачено) в тот же такт списываем лом.
+## Один тик оплаты: списывает get_pay_per_tick() единиц ресурса за такт
+## (1 при цене < 30, 2 при >= 30, 3 при >= 60). Оплата независимая: пока нужен
+## и доступен wood — списываем его; когда wood оплачен/кончился — в те же
+## такты списываем scrap. Так высокие уровни прокачиваются быстро.
 func _on_pay_tick() -> void:
 	if _is_completed:
 		return
@@ -386,12 +428,16 @@ func _on_pay_tick() -> void:
 		_refresh_label()
 		return
 	var paid_something: bool = false
-	if _paid_wood < get_wood_cost() and GameManager.spend_resources(1, 0):
-		_paid_wood += 1
-		paid_something = true
-	elif _paid_scrap < get_scrap_cost() and GameManager.spend_resources(0, 1):
-		_paid_scrap += 1
-		paid_something = true
+	var per_tick: int = get_pay_per_tick()
+	for _i in per_tick:
+		if _paid_wood < get_wood_cost() and GameManager.spend_resources(1, 0):
+			_paid_wood += 1
+			paid_something = true
+		elif _paid_scrap < get_scrap_cost() and GameManager.spend_resources(0, 1):
+			_paid_scrap += 1
+			paid_something = true
+		else:
+			break
 	if paid_something:
 		_refresh_label()
 	# Вся стоимость собрана.
@@ -403,7 +449,8 @@ func _on_pay_tick() -> void:
 
 func _complete() -> void:
 	_is_completed = true
-	SoundManager.play("build", BUILD_SOUND_DB)
+	# Позиционный звук постройки: тише/тише с расстоянием, молчит дальше 650 px.
+	SoundManager.play_at("build", global_position, BUILD_SOUND_DB)
 	if _delay_timer != null:
 		_delay_timer.stop()
 	if _pay_timer != null:
