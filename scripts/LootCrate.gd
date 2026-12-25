@@ -6,7 +6,8 @@ extends Area2D
 ## нет живых врагов (группа "enemies"). Открытие занимает OPEN_TIME секунд;
 ## если игрок ушёл или рядом появился враг — открытие сбрасывается.
 ## Награда: случайно из доступных модулей (grenade / drone) или ресурсы
-## (+REWARD_GEARS шестерёнок и +REWARD_SCRAP металлолома). После — ящик удаляется.
+## (+REWARD_GEARS шестерёнок, +REWARD_SCRAP металлолома и +REWARD_WOOD дерева).
+## После — ящик удаляется.
 ## Маска: слой 2 (Player) => значение 2. Worker тоже на слое 2, поэтому проверяем тип.
 
 ## Слой 2 = Player => битовое значение 2.
@@ -27,6 +28,8 @@ const SAFE_RADIUS: float = 120.0
 const RECHECK_INTERVAL: float = 0.25
 const REWARD_GEARS: int = 10
 const REWARD_SCRAP: int = 25
+## Пакет 5: ящик руин даёт ещё и дерево (шестерёнки + дерево/лом).
+const REWARD_WOOD: int = 20
 const REWARD_RESOURCES: String = "resources"
 const OPENING_TINT: Color = Color(1.0, 0.95, 0.6)
 ## Всплывающий текст награды за ящик и громкость звука шестерёнки.
@@ -178,6 +181,7 @@ func _grant_reward() -> void:
 	if reward == REWARD_RESOURCES:
 		GameManager.add_resource(GameManager.RES_GEARS, REWARD_GEARS)
 		GameManager.add_resource(GameManager.RES_SCRAP, REWARD_SCRAP)
+		GameManager.add_resource(GameManager.RES_WOOD, REWARD_WOOD)
 		# Всплывающий текст и звук подбора шестерёнок из ящика.
 		FloatingText.spawn(get_parent(), global_position + Vector2(0.0, REWARD_TEXT_OFFSET_Y), "+%d ⚙" % REWARD_GEARS, REWARD_TEXT_COLOR)
 		SoundManager.play("gear", REWARD_SOUND_DB)

@@ -83,6 +83,20 @@ func _apply_resource_texture() -> void:
 		_sprite.texture = texture
 
 
+## Программная настройка узла для процедурного спавна (Пакет 5, DayNightManager):
+## задаёт тип ресурса ("wood" / "scrap") и (опционально) запас в узле.
+## Вызывается ДО add_child; если узел уже в дереве — обновляет текстуру и запас.
+func configure(p_type: String, p_max_amount: int = -1) -> void:
+	resource_type = p_type if (p_type == "wood" or p_type == "scrap") else "wood"
+	if p_max_amount > 0:
+		max_amount = p_max_amount
+	_current_amount = max_amount
+	_is_depleted = false
+	if is_inside_tree():
+		_apply_resource_texture()
+		_set_active(true)
+
+
 ## Публичный API добычи. Возвращает фактически добытое количество (0..power).
 ## play_sound = false — вызывающий (например, Worker) сам проигрывает
 ## позиционный звук через SoundManager.play_at(), чтобы не было дубля.

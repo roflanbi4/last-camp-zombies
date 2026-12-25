@@ -67,8 +67,10 @@ const SPARK_RAMP_COLORS: Array[Color] = [
 ]
 ## Вытоптанная площадка лагеря под костром (рисуется программно, без .tscn).
 ## z_index = -50: выше фона земли (-100), но ниже объектов базы.
+## Пакет 6: радиус 255 px — все 9 построек круговой раскладки (до 230 px от
+## Костра) стоят внутри расчищенного лагеря.
 const GROUND_PATCH_Z_INDEX: int = -50
-const GROUND_PATCH_RADIUS: float = 230.0
+const GROUND_PATCH_RADIUS: float = 255.0
 const GROUND_PATCH_SEGMENTS: int = 32
 ## Чёткий тёмный пиксельный контур по краю поляны: ширина и цвет.
 const GROUND_PATCH_OUTLINE_COLOR: Color = Color(0.10, 0.07, 0.04, 0.78)
@@ -83,11 +85,19 @@ const GROUND_PATCH_RINGS: Array = [
 	{"radius": 140.0, "color": Color(0.45, 0.33, 0.20, 0.70)},
 ]
 
-## 4 декоративных столба-фонаря по углам базы (радиус ~215 px): тёплые PointLight2D
+## 4 декоративных столба-фонаря по симметричным углам поляны: тёплые PointLight2D
 ## обозначают границы безопасной зоны лагеря.
 const LAMPS_NODE_NAME: String = "BaseLamps"
-const LAMP_RADIUS: float = 215.0
-const LAMP_ANGLES_DEG: Array[float] = [45.0, 135.0, 225.0, 315.0]
+## Смещения фонарей относительно Костра, px: 4 угла форпоста — две зеркальные
+## пары по X, верхняя (−175) и нижняя (205). Позиции подобраны так, чтобы фонарь
+## не наезжал на надпись/рамку ни одного слота постройки (мин. зазор до слота —
+## 141 px: (−245, −175) ↔ ловушка (−145, −75) и (245, −175) ↔ пулемёт (145, −75)).
+const LAMP_OFFSETS: Array[Vector2] = [
+	Vector2(-245.0, -175.0),
+	Vector2(245.0, -175.0),
+	Vector2(-245.0, 205.0),
+	Vector2(245.0, 205.0),
+]
 ## Слой фонарей: над поляной и фоном-декором (-10), но под персонажами и постройками (0).
 const LAMP_Z_INDEX: int = -4
 const LAMP_POST_WIDTH: float = 4.0
@@ -112,13 +122,81 @@ const LAMP_LIGHT_GRADIENT_STOPS: Array = [
 	[1.0, 0.0],
 ]
 
-## Группа зон постройки (BuildZone): фонари не должны пересекаться со слотами.
+## Группа зон постройки (BuildZone): по ней проверяются зазоры доп. слотов.
 const BUILD_ZONE_GROUP: String = "build_zone"
-## Минимальная дистанция от столба-фонаря до любой зоны постройки, px.
-const LAMP_MIN_BUILD_ZONE_DISTANCE: float = 65.0
-## Шаг поиска безопасного угла фонаря (градусы) и максимальное отклонение от базового.
-const LAMP_ANGLE_SEARCH_STEP_DEG: float = 5.0
-const LAMP_ANGLE_SEARCH_RANGE_DEG: float = 90.0
+
+## --- Пакет 6: круговая планировка всей базы (программно, .tscn не меняем) ---
+## При старте забега Campfire выравнивает существующие узлы Main.tscn по трём
+## кольцам обороны относительно своего global_position и добавляет 3 слота,
+## замыкающие круг. Все смещения — от Костра, px:
+##   Внутренний круг (логистика):   склад (−85, 10), рабочий (−125, 120),
+##                                  мастерская (125, 120);
+##   Средний круг (огневые точки):  пулемёт С (0, −135), огнемёт Ю (0, 145),
+##                                  эл.-ловушка СЗ (−145, −75);
+##   Внешний периметр (баррикады):  восточная (225, 10), западная (−225, 10),
+##                                  северная (0, −230) перед северным пулемётом;
+##   Доп. пулемёт СВ (145, −75)     — зеркально ловушке слева.
+## Минимальный зазор между центрами любых двух слотов — 95.0 px
+## (пулемёт (0, −135) ↔ северная баррикада (0, −230)).
+## Имена — реальные имена узлов сцены Main.tscn (StorageZone, BuildWorkerTent,
+## BuildElectricTrap и т.д.).
+const BASE_LAYOUT: Array[Dictionary] = [
+	{"node": "StorageZone", "offset": Vector2(-85.0, 10.0)},
+	{"node": "BuildWorkerTent", "offset": Vector2(-125.0, 120.0)},
+	{"node": "BuildWorkshop", "offset": Vector2(125.0, 120.0)},
+	{"node": "BuildMachineGun", "offset": Vector2(0.0, -135.0)},
+	{"node": "BuildFlamethrower", "offset": Vector2(0.0, 145.0)},
+	{"node": "BuildElectricTrap", "offset": Vector2(-145.0, -75.0)},
+	{"node": "BuildBarricade", "offset": Vector2(225.0, 10.0)},
+]
+## Симметричные позиции уже существующих узлов базы (альтернативные имена
+## узлов в Main.tscn: Storage, BuildWorker, BuildTrap и т.д.). Смещения — от
+## Костра, px; раскладывает _arrange_existing_base_nodes(). Отсутствующие узлы
+## молча пропускаются.
+const EXISTING_BASE_NODES_LAYOUT: Array[Dictionary] = [
+	{"node": "Storage", "offset": Vector2(-85.0, 10.0)},
+	{"node": "BuildWorker", "offset": Vector2(-125.0, 120.0)},
+	{"node": "BuildWorkshop", "offset": Vector2(125.0, 120.0)},
+	{"node": "BuildMachineGun", "offset": Vector2(0.0, -135.0)},
+	{"node": "BuildFlamethrower", "offset": Vector2(0.0, 145.0)},
+	{"node": "BuildTrap", "offset": Vector2(-145.0, -75.0)},
+	{"node": "BuildBarricade", "offset": Vector2(225.0, 10.0)},
+]
+## Смещения 3 дополнительных слотов (замыкают круговую оборону).
+## Восточный пулемёт (145, −75) — зеркало ловушки слева; западная баррикада
+## (−225, 10) — зеркало восточной (прикрывает левый фланг за складом);
+## северная баррикада (0, −230) стоит перед северным пулемётом и держит толпу
+## под его огнём.
+const EXTRA_MG_OFFSET: Vector2 = Vector2(145.0, -75.0)
+const EXTRA_WEST_BARRICADE_OFFSET: Vector2 = Vector2(-225.0, 10.0)
+const EXTRA_NORTH_BARRICADE_OFFSET: Vector2 = Vector2(0.0, -230.0)
+## План создания слотов: offset — смещение от Костра, kind — метка типа слота
+## ("barricade" / "machine_gun" / "turret"), index — номер в имени узла
+## (баррикады: BuildBarricadeExtra{N}, турель: EXTRA_TURRET_NODE_NAME).
+const EXTRA_SLOT_SPECS: Array[Dictionary] = [
+	{"offset": Vector2(145.0, -75.0), "kind": "machine_gun", "index": 1},
+	{"offset": Vector2(-225.0, 10.0), "kind": "barricade", "index": 1},
+	{"offset": Vector2(0.0, -230.0), "kind": "barricade", "index": 2},
+]
+## Параметры новых слотов — как у базовых слотов из Main.tscn.
+## ВАЖНО: ключ типа турели для BuildZone — "machinegun" (без подчёркивания):
+## именно его знает BuildZone._display_name() и общий счётчик построек;
+## "machine_gun" (метка слота в EXTRA_SLOT_SPECS) дал бы сырой ключ в подписи.
+const EXTRA_BARRICADE_BUILDING: String = "barricade"
+const EXTRA_BARRICADE_WOOD_COST: int = 10
+const EXTRA_BARRICADE_SCRAP_COST: int = 0
+const EXTRA_TURRET_BUILDING: String = "machinegun"
+const EXTRA_TURRET_WOOD_COST: int = 20
+const EXTRA_TURRET_SCRAP_COST: int = 10
+const BARRICADE_SCENE_PATH: String = "res://scenes/Barricade.tscn"
+const EXTRA_TURRET_SCENE_PATH: String = "res://scenes/MachineGunTurret.tscn"
+## Минимальный зазор между новым слотом и любым существующим слотом/костром, px.
+## Страховочный порог 94 px: фактический минимум раскладки — 95.0 px
+## (пулемёт (0, −135) ↔ северная баррикада (0, −230)); порог ловит наложения,
+## если раскладку или Main.tscn изменят так, что слоты столкнутся.
+const EXTRA_SLOT_MIN_DISTANCE: float = 94.0
+## Имя дополнительного слота турели (по нему проверяем, что слоты уже созданы).
+const EXTRA_TURRET_NODE_NAME: String = "BuildTurretExtra1"
 
 ## «Форсаж Костра»: стоимость в дереве, лечение, длительность и множитель радиуса света.
 const FUEL_COST_WOOD: int = 15
@@ -189,6 +267,10 @@ var _base_visual_position: Vector2 = Vector2.ZERO
 var _pulse_time: float = 0.0
 ## Случайное смещение для органичного края вытоптанной площадки (разное на каждой игре).
 var _ground_seed: float = 0.0
+## Пакет 5: план дополнительных слотов обороны, построенный в _ready и
+## реализованный отложенно (call_deferred) в _create_extra_build_slots.
+## Элемент: {"global_pos": Vector2, "kind": "barricade"|"machine_gun"|"turret", "index": int}.
+var _extra_slot_plan: Array[Dictionary] = []
 ## Ореол света вокруг костра (создаётся программно в _ready).
 var _halo: PointLight2D = null
 ## Искры от костра (CPUParticles2D, создаётся программно в _ready).
@@ -225,7 +307,13 @@ func _ready() -> void:
 	# Сид задаём до постройки поляны: край каждый раз разный, но контур и кольца совпадают.
 	_ground_seed = randf_range(0.0, TAU)
 	_build_ground_patch()
+	# Пакет 6: круговая планировка базы. Фонари ставятся сразу (фиксированные
+	# смещения LAMP_OFFSETS), а выравнивание узлов Main.tscn по кольцам обороны и
+	# создание 3 доп. слотов — отложенно: в _ready родитель ещё занят настройкой
+	# детей, и add_child/смена позиций соседей там недопустимы.
 	_build_base_lamps()
+	_apply_base_layout.call_deferred()
+	_arrange_existing_base_nodes.call_deferred()
 	_build_halo()
 	_build_sparks()
 	# Мета-бонус HP из GameManager (campfire_hp_lvl) применяется к забегу.
@@ -395,8 +483,10 @@ func _make_organic_points(radius: float) -> PackedVector2Array:
 	return points
 
 
-## Создаёт 4 декоративных столба-фонаря на углах базы (радиус ~215 px) с тёплым
-## PointLight2D. Кладётся в родителя (как и поляна), чтобы не зависеть от костра.
+## Создаёт 4 декоративных столба-фонаря по углам форпоста (смещения LAMP_OFFSETS
+## от Костра) с тёплым PointLight2D. Углы фиксированные: они подобраны так, чтобы
+## ни один фонарь не наезжал на надписи и рамки слотов постройки (мин. зазор до
+## слота — 141 px). Кладётся в родителя (как и поляна), чтобы не зависеть от костра.
 func _build_base_lamps() -> void:
 	var lamps_parent: Node = get_parent()
 	if lamps_parent == null:
@@ -407,15 +497,121 @@ func _build_base_lamps() -> void:
 	lamps.name = LAMPS_NODE_NAME
 	lamps.z_index = LAMP_Z_INDEX
 	var light_texture: GradientTexture2D = _make_lamp_light_texture()
-	# Позиции всех зон постройки: угол каждого столба подбирается так, чтобы
-	# столб не пересекался со слотом Мастерской или другой постройки (>= 65 px).
-	var build_zone_positions: Array[Vector2] = _collect_build_zone_positions()
-	for angle_deg in LAMP_ANGLES_DEG:
-		var safe_angle: float = _resolve_safe_lamp_angle(deg_to_rad(angle_deg), build_zone_positions)
-		lamps.add_child(_make_lamp_post(safe_angle, light_texture))
+	for offset in LAMP_OFFSETS:
+		lamps.add_child(_make_lamp_post(offset, light_texture))
 	lamps.position = position
 	# Родитель в _ready ещё занят настройкой детей — добавляем отложенно.
 	lamps_parent.add_child.call_deferred(lamps)
+
+
+## Пакет 6: отложенная (call_deferred из _ready) круговая планировка базы.
+## 1) Выравнивает существующие узлы Main.tscn по кольцам обороны (BASE_LAYOUT);
+## 2) планирует 3 доп. слота (EXTRA_SLOT_SPECS) — уже от НОВЫХ позиций, поэтому
+##    страховочный зазор считается от выровненной раскладки;
+## 3) создаёт эти слоты в родителе Костра (Main).
+func _apply_base_layout() -> void:
+	var parent_node: Node = get_parent()
+	if parent_node == null or not is_instance_valid(parent_node) or not (parent_node is Node2D):
+		return
+	_align_scene_nodes(parent_node)
+	_plan_extra_build_slots()
+	_create_extra_build_slots()
+
+
+## Ставит существующие узлы базы (склад, палатка рабочего, мастерская, турели,
+## ловушка, баррикада) на смещения BASE_LAYOUT от Костра. Отсутствующие в сцене
+## узлы молча пропускаются (.tscn не меняется — двигаем только то, что есть).
+func _align_scene_nodes(parent_node: Node) -> void:
+	for entry in BASE_LAYOUT:
+		var node_name: String = String(entry["node"])
+		var offset: Vector2 = entry["offset"]
+		var node: Node = parent_node.get_node_or_null(node_name)
+		if node == null or not (node is Node2D):
+			continue
+		(node as Node2D).global_position = global_position + offset
+
+
+## Ставит уже существующие в родителе (Main.tscn) узлы базы на симметричные
+## позиции EXISTING_BASE_NODES_LAYOUT относительно global_position Костра:
+## Storage, BuildWorker, BuildWorkshop, BuildMachineGun, BuildFlamethrower,
+## BuildTrap, BuildBarricade. Отсутствующие узлы молча пропускаются.
+## Вызывается отложенно (call_deferred) из _ready, чтобы не менять позиции
+## соседей во время настройки детей родителем.
+func _arrange_existing_base_nodes() -> void:
+	var parent_node: Node = get_parent()
+	if parent_node == null or not is_instance_valid(parent_node) or not (parent_node is Node2D):
+		return
+	for entry in EXISTING_BASE_NODES_LAYOUT:
+		var node_name: String = String(entry["node"])
+		var offset: Vector2 = entry["offset"]
+		var node: Node = parent_node.get_node_or_null(node_name)
+		if node == null or not (node is Node2D):
+			continue
+		(node as Node2D).global_position = global_position + offset
+
+
+## Пакет 5/6: планирует 3 дополнительных слота обороны по фиксированным
+## смещениям EXTRA_SLOT_SPECS от Костра (восточный пулемёт, западная и северная
+## баррикады). Каждая позиция дополнительно проверяется на зазор
+## EXTRA_SLOT_MIN_DISTANCE от всех существующих слотов и от Костра (страховка
+## от наложений, если раскладку или Main.tscn поменяют).
+## Только заполняет _extra_slot_plan (без создания узлов).
+func _plan_extra_build_slots() -> void:
+	_extra_slot_plan.clear()
+	var parent_node: Node = get_parent()
+	if parent_node == null or not (parent_node is Node2D):
+		return
+	# Защита от повторного создания (если сцена/костёр переинициализируются).
+	if parent_node.has_node(EXTRA_TURRET_NODE_NAME):
+		return
+	# Уже занятые позиции: все существующие слоты постройки + центр Костра.
+	var occupied: Array[Vector2] = _collect_build_zone_positions()
+	occupied.append(global_position)
+	for spec in EXTRA_SLOT_SPECS:
+		var offset: Vector2 = spec["offset"]
+		var global_pos: Vector2 = global_position + offset
+		if not _is_extra_slot_position_free(global_pos, occupied):
+			continue
+		occupied.append(global_pos)
+		_extra_slot_plan.append({
+			"global_pos": global_pos,
+			"kind": String(spec["kind"]),
+			"index": int(spec["index"]),
+		})
+
+
+## Отложенная (call_deferred) часть: создаёт узлы BuildZone по плану, построенному
+## в _ready. Отложенно — потому что в _ready родитель ещё занят настройкой детей.
+func _create_extra_build_slots() -> void:
+	if _extra_slot_plan.is_empty():
+		return
+	var parent_node: Node = get_parent()
+	if parent_node == null or not is_instance_valid(parent_node) or not (parent_node is Node2D):
+		_extra_slot_plan.clear()
+		return
+	if parent_node.has_node(EXTRA_TURRET_NODE_NAME):
+		_extra_slot_plan.clear()
+		return
+	var parent_2d: Node2D = parent_node as Node2D
+	var barricade_scene: PackedScene = load(BARRICADE_SCENE_PATH) as PackedScene
+	var turret_scene: PackedScene = load(EXTRA_TURRET_SCENE_PATH) as PackedScene
+	for entry in _extra_slot_plan:
+		var global_pos: Vector2 = entry["global_pos"]
+		var kind: String = String(entry["kind"])
+		if kind == "turret" or kind == "machine_gun":
+			BuildZone.create_extra_slot(parent_2d, parent_2d.to_local(global_pos), EXTRA_TURRET_BUILDING, EXTRA_TURRET_WOOD_COST, EXTRA_TURRET_SCRAP_COST, turret_scene, EXTRA_TURRET_NODE_NAME)
+		else:
+			var slot_name: String = "BuildBarricadeExtra%d" % int(entry["index"])
+			BuildZone.create_extra_slot(parent_2d, parent_2d.to_local(global_pos), EXTRA_BARRICADE_BUILDING, EXTRA_BARRICADE_WOOD_COST, EXTRA_BARRICADE_SCRAP_COST, barricade_scene, slot_name)
+	_extra_slot_plan.clear()
+
+
+## true, если позиция слота не перекрывает уже занятые точки (зазор >= EXTRA_SLOT_MIN_DISTANCE).
+func _is_extra_slot_position_free(world_pos: Vector2, occupied: Array[Vector2]) -> bool:
+	for point in occupied:
+		if world_pos.distance_to(point) < EXTRA_SLOT_MIN_DISTANCE:
+			return false
+	return true
 
 
 ## Собирает мировые позиции всех зон постройки (BuildZone): и как соседей по
@@ -428,6 +624,12 @@ func _collect_build_zone_positions() -> Array[Vector2]:
 		for child in parent_node.get_children():
 			if child is BuildZone and child is Node2D:
 				positions.append((child as Node2D).global_position)
+	# Пакет 5: ещё не созданные (отложенные) доп. слоты тоже учитываются,
+	# чтобы проверка зазоров видела весь план целиком.
+	for entry in _extra_slot_plan:
+		var planned_pos: Vector2 = entry["global_pos"]
+		if not positions.has(planned_pos):
+			positions.append(planned_pos)
 	if is_inside_tree():
 		for node in get_tree().get_nodes_in_group(BUILD_ZONE_GROUP):
 			if node is Node2D:
@@ -437,48 +639,13 @@ func _collect_build_zone_positions() -> Array[Vector2]:
 	return positions
 
 
-## Подбирает безопасный угол фонаря: если на базовом угле столб ближе 65 px
-## к любой зоне постройки — ищет ближайший безопасный угол в пределах ±90°
-## шагом 5°. Если безопасного угла нет — возвращает угол с максимальным зазором.
-func _resolve_safe_lamp_angle(preferred_angle: float, build_zone_positions: Array[Vector2]) -> float:
-	if build_zone_positions.is_empty():
-		return preferred_angle
-	if _is_lamp_angle_safe(preferred_angle, build_zone_positions):
-		return preferred_angle
-	var steps: int = int(round(LAMP_ANGLE_SEARCH_RANGE_DEG / LAMP_ANGLE_SEARCH_STEP_DEG))
-	var step_rad: float = deg_to_rad(LAMP_ANGLE_SEARCH_STEP_DEG)
-	var best_angle: float = preferred_angle
-	var best_distance: float = _min_lamp_distance_to_zones(preferred_angle, build_zone_positions)
-	for i in range(1, steps + 1):
-		for dir_sign in [1.0, -1.0]:
-			var candidate: float = preferred_angle + float(dir_sign) * float(i) * step_rad
-			if _is_lamp_angle_safe(candidate, build_zone_positions):
-				return candidate
-			var candidate_distance: float = _min_lamp_distance_to_zones(candidate, build_zone_positions)
-			if candidate_distance > best_distance:
-				best_distance = candidate_distance
-				best_angle = candidate
-	return best_angle
-
-
-func _is_lamp_angle_safe(angle_rad: float, build_zone_positions: Array[Vector2]) -> bool:
-	return _min_lamp_distance_to_zones(angle_rad, build_zone_positions) >= LAMP_MIN_BUILD_ZONE_DISTANCE
-
-
-## Минимальная дистанция от столба на угле angle_rad (радиус LAMP_RADIUS) до зон.
-func _min_lamp_distance_to_zones(angle_rad: float, build_zone_positions: Array[Vector2]) -> float:
-	var lamp_global: Vector2 = global_position + Vector2.RIGHT.rotated(angle_rad) * LAMP_RADIUS
-	var min_dist: float = INF
-	for zone_pos in build_zone_positions:
-		min_dist = minf(min_dist, lamp_global.distance_to(zone_pos))
-	return min_dist
-
-
 ## Один столб-фонарь: тень, основание, столб, корпус с тёплой линзой и PointLight2D.
-func _make_lamp_post(angle_rad: float, light_texture: Texture2D) -> Node2D:
+## local_offset — смещение столба относительно Костра (в координатах узла BaseLamps,
+## который сам позиционируется в точку Костра).
+func _make_lamp_post(local_offset: Vector2, light_texture: Texture2D) -> Node2D:
 	var post: Node2D = Node2D.new()
 	post.name = "BaseLamp"
-	post.position = Vector2.RIGHT.rotated(angle_rad) * LAMP_RADIUS
+	post.position = local_offset
 	post.add_child(_make_lamp_rect("Shadow", Vector2(-7.0, -2.0), Vector2(14.0, 4.0), LAMP_SHADOW_COLOR))
 	post.add_child(_make_lamp_rect("Base", Vector2(-4.0, -3.0), Vector2(8.0, 4.0), LAMP_POST_BASE_COLOR))
 	post.add_child(_make_lamp_rect(

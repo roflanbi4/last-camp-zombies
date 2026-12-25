@@ -21,6 +21,8 @@ extends Area2D
 ## Маска: слой 2 (Player) => бит 2 — реагируем на игрока и рабочих.
 const PLAYER_LAYER_BIT: int = 2
 const BUILD_ZONE_GROUP: String = "build_zone"
+## Сцена самой зоны — для программного создания слотов (create_extra_slot).
+const SELF_SCENE_PATH: String = "res://scenes/BuildZone.tscn"
 
 ## Интервал списания ресурсов на 1-м уровне, сек (базовый).
 const PAY_INTERVAL: float = 0.16
@@ -87,6 +89,37 @@ const DOUBLE_HIRE_OFFSET: Vector2 = Vector2(28.0, 0.0)
 ## Общий на процесс счётчик построек по типу (ключ — building_name).
 ## Нужен, чтобы одна и та же постройка дорожала при повторных возведениях.
 static var _build_counts: Dictionary[String, int] = {}
+
+
+## Программно создаёт и настраивает дополнительный слот постройки (Пакет 5).
+## Инстансит BuildZone.tscn, задаёт экспортируемые параметры ДО add_child (чтобы
+## _ready сразу построил подпись/цену/рамку), кладёт слот в parent на локальную
+## позицию local_pos и возвращает его (или null при ошибке). Позволяет добавлять
+## слоты обороны из кода, не трогая .tscn-файлы сцен.
+static func create_extra_slot(parent: Node, local_pos: Vector2, b_name: String, wood_cost: int, scrap_cost: int, target: PackedScene, node_name: String = "") -> BuildZone:
+	if parent == null:
+		return null
+	var scene: PackedScene = load(SELF_SCENE_PATH) as PackedScene
+	if scene == null:
+		push_warning("BuildZone.create_extra_slot(): не удалось загрузить %s." % SELF_SCENE_PATH)
+		return null
+	var instance: Node = scene.instantiate()
+	if not instance is BuildZone:
+		if instance != null:
+			instance.queue_free()
+		push_warning("BuildZone.create_extra_slot(): сцена не является BuildZone.")
+		return null
+	var zone: BuildZone = instance as BuildZone
+	zone.building_name = b_name
+	zone.base_wood_cost = wood_cost
+	zone.base_scrap_cost = scrap_cost
+	zone.target_scene = target
+	zone.is_one_time = true
+	if not node_name.is_empty():
+		zone.name = node_name
+	zone.position = local_pos
+	parent.add_child(zone)
+	return zone
 
 ## Отображаемое имя постройки (например, "barricade", "turret", "worker").
 @export var building_name: String = "barricade"

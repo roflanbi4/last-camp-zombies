@@ -80,6 +80,63 @@ const WEATHER_INFO: Dictionary = {
 	WEATHER_MORNING_FOG: {"title": "УТРЕННИЙ ТУМАН"},
 }
 
+## --- Пакет 5: живая карта (ресурсы, заброшенные постройки) -------------------
+## Процедурный разброс ресурсов и руины с лутом/охраной на окраинах карты.
+## Всё спавнится из кода (сцены инстансятся через load()), .tscn не меняются.
+const CAMPFIRE_GROUP: String = "campfire"
+const BUILD_ZONE_GROUP: String = "build_zone"
+const LOOT_CRATE_GROUP: String = "loot_crate"
+## Слой 4 = Enemies => битовое значение 8 (охранники руин уязвимы для пуль/гранат).
+const ZOMBIE_ENEMIES_LAYER_BIT: int = 8
+## Пути к сценам, которые инстансятся программно.
+const RESOURCE_SCENE_PATH: String = "res://scenes/ResourceNode.tscn"
+const LOOT_CRATE_SCENE_PATH: String = "res://scenes/LootCrate.tscn"
+const ZOMBIE_SCENE_PATH: String = "res://scenes/Zombie.tscn"
+
+## Ресурсы у базы: 1–2 «базовых» узла в кольце 235..300 px от Костра.
+const BASE_RESOURCE_COUNT_MIN: int = 1
+const BASE_RESOURCE_COUNT_MAX: int = 2
+const BASE_RESOURCE_RADIUS_MIN: float = 235.0
+const BASE_RESOURCE_RADIUS_MAX: float = 300.0
+## Дальние ресурсы: 6–8 узлов в кольце 360..950 px от Костра.
+const FAR_RESOURCE_COUNT_MIN: int = 6
+const FAR_RESOURCE_COUNT_MAX: int = 8
+const FAR_RESOURCE_RADIUS_MIN: float = 360.0
+const FAR_RESOURCE_RADIUS_MAX: float = 950.0
+## Минимальные зазоры при расстановке ресурсов, px.
+const RESOURCE_SPACING: float = 85.0
+const RESOURCE_BUILD_ZONE_CLEARANCE: float = 90.0
+const RESOURCE_RUIN_CLEARANCE: float = 140.0
+const RESOURCE_CRATE_CLEARANCE: float = 110.0
+const RESOURCE_PLACE_ATTEMPTS: int = 48
+## Свежие ресурсы на рассвете: шанс 50%, 1–2 штуки на окраинах (700..950 px).
+const DAY_RESOURCE_CHANCE: float = 0.5
+const DAY_RESOURCE_SPAWN_MIN: int = 1
+const DAY_RESOURCE_SPAWN_MAX: int = 2
+const DAY_RESOURCE_RADIUS_MIN: float = 700.0
+const DAY_RESOURCE_RADIUS_MAX: float = 950.0
+## Заброшенные постройки (руины): 2–3 штуки на 650..980 px от Костра.
+const RUIN_COUNT_MIN: int = 2
+const RUIN_COUNT_MAX: int = 3
+const RUIN_RADIUS_MIN: float = 650.0
+const RUIN_RADIUS_MAX: float = 980.0
+const RUIN_MIN_SEPARATION: float = 240.0
+const RUIN_BUILD_ZONE_CLEARANCE: float = 200.0
+const RUIN_CRATE_CLEARANCE: float = 150.0
+const RUIN_ANGLE_JITTER_RAD: float = 0.35
+## Охрана руины: 2–3 зомби-охранника вокруг ящика (режим guard, как у дневных событий).
+const RUIN_GUARD_COUNT_MIN: int = 2
+const RUIN_GUARD_COUNT_MAX: int = 3
+const RUIN_GUARD_OFFSET_MIN: float = 42.0
+const RUIN_GUARD_OFFSET_MAX: float = 86.0
+const RUIN_GUARD_TYPE: String = "walker"
+## Шанс, что утром в пустой руине снова появится ящик с лутом и охраной.
+const RUIN_CRATE_RESPAWN_CHANCE: float = 0.35
+## Отступ от невидимых стен арены (Player.ARENA_MIN / Player.ARENA_MAX), px:
+## руины, ящики с лутом и ресурсы спавнятся ТОЛЬКО внутри арены с этим запасом,
+## чтобы ни один объект не оказался за границей доступной зоны.
+const ARENA_SPAWN_MARGIN: float = 110.0
+
 ## Фазы суток.
 enum Phase { DAY, DUSK, NIGHT }
 
@@ -123,6 +180,18 @@ var _night_active: bool = false
 ## Костёр получил хотя бы единицу урона в текущую ночь.
 var _campfire_damaged_this_night: bool = false
 
+## --- Пакет 5: состояние живой карты -----------------------------------------
+## Мир забега уже размечен (руины + процедурный разброс ресурсов).
+var _world_initialized: bool = false
+## Все узлы, заспавненные нами (убираются при reset_cycle).
+var _spawned_nodes: Array[Node] = []
+## Записи руин: {"building": AbandonedBuilding, "crate": Node2D|null, "guards": Array}.
+var _ruins: Array[Dictionary] = []
+## Охранники руин текущего дня (на ночь убираются, чтобы не мешать волне).
+var _ruin_guards: Array[Zombie] = []
+## Занятые позиции уже расставленных ресурсов (проверка зазоров).
+var _reserved_points: Array[Vector2] = []
+
 
 func _ready() -> void:
 	# Замираем вместе с деревом (пауза рекламы / сворачивание вкладки).
@@ -155,6 +224,8 @@ func reset_cycle() -> void:
 	_night_active = false
 	_campfire_damaged_this_night = false
 	_reset_wave_clear_state()
+	# Пакет 5: новый забег — убираем прежние руины/ресурсы и размечаем карту заново.
+	_reset_world_state()
 
 
 ## Вызывает WaveSpawner, когда все зомби текущей волны уже выпущены на поле.
@@ -386,8 +457,409 @@ func _phase_duration(phase: Phase) -> float:
 func _emit_phase_started(phase: Phase) -> void:
 	match phase:
 		Phase.DAY:
+			# Сначала слушатели (DayEventSpawner ставит свой ящик/выжившего),
+			# затем живая карта: руины/ресурсы учитывают уже занятые точки.
 			day_started.emit(current_wave)
+			_handle_day_world_update()
 		Phase.DUSK:
 			dusk_started.emit(current_wave)
 		Phase.NIGHT:
+			# Ночью охрана руин убирается, чтобы не блокировать зачистку волны.
+			_clear_ruin_guards()
 			night_started.emit(current_wave)
+
+
+# --- Пакет 5: живая карта (ресурсы, руины) ----------------------------------
+
+## Сбрасывает состояние живой карты (новый забег): убирает заспавненные нами
+## узлы (руины, ящики, охранников, доп. ресурсы) и обнуляет списки.
+func _reset_world_state() -> void:
+	for node in _spawned_nodes:
+		if is_instance_valid(node):
+			if node is Zombie:
+				(node as Zombie).remove_from_group(ENEMIES_GROUP)
+			node.queue_free()
+	_spawned_nodes.clear()
+	_ruin_guards.clear()
+	_ruins.clear()
+	_reserved_points.clear()
+	_world_initialized = false
+
+
+## Обновление мира при старте нового дня:
+##  • первый день забега — размещаем руины и делаем процедурный разброс ресурсов;
+##  • каждый следующий рассвет — 50% шанс 1–2 свежих ресурсов на окраинах и
+##    35% шанс нового ящика в пустой руине.
+func _handle_day_world_update() -> void:
+	if not _world_initialized:
+		_world_initialized = true
+		_setup_run_world()
+		return
+	_spawn_dawn_resources()
+	_refresh_ruins_on_dawn()
+
+
+## Разметка мира на старте забега: сначала руины (с ящиками и охраной),
+## затем процедурный разброс ресурсов с учётом занятых руинами точек.
+func _setup_run_world() -> void:
+	var center_node: Node2D = _get_campfire_node()
+	if center_node == null:
+		return
+	var parent: Node = center_node.get_parent()
+	if parent == null:
+		return
+	var center: Vector2 = center_node.global_position
+	_reserved_points.clear()
+	_spawn_ruins(center, parent)
+	_scatter_resources(center, parent)
+
+
+## --- Заброшенные постройки (руины) ------------------------------------------
+
+## Спавнит 2–3 руины в разных сторонах карты (кольцо 650..980 px от Костра),
+## в каждой — ящик с лутом и 2–3 зомби-охранника рядом.
+func _spawn_ruins(center: Vector2, parent: Node) -> void:
+	var count: int = randi_range(RUIN_COUNT_MIN, RUIN_COUNT_MAX)
+	var base_angle: float = randf() * TAU
+	var crate_scene: PackedScene = load(LOOT_CRATE_SCENE_PATH) as PackedScene
+	for i in count:
+		# Равномерно разносим руины по сторонам света + небольшой случайный разброс.
+		var angle: float = base_angle + TAU * float(i) / float(count) + randf_range(-RUIN_ANGLE_JITTER_RAD, RUIN_ANGLE_JITTER_RAD)
+		var building_pos: Vector2 = _pick_ruin_position(center, angle)
+		var building: AbandonedBuilding = AbandonedBuilding.new()
+		building.setup(i % AbandonedBuilding.VARIANT_COUNT, randi())
+		building.name = "AbandonedBuilding%d" % (i + 1)
+		parent.add_child(building)
+		building.global_position = building_pos
+		_spawned_nodes.append(building)
+		var record: Dictionary = {"building": building, "crate": null, "guards": []}
+		_ruins.append(record)
+		_spawn_ruin_crate(record, parent, crate_scene)
+
+
+## Подбирает позицию руины на луче angle (кольцо 650..980 px) с проверкой зазоров
+## от других руин, слотов застройки, ящиков и уже расставленных ресурсов.
+## Точка всегда зажимается внутрь арены с отступом ARENA_SPAWN_MARGIN от стен.
+func _pick_ruin_position(center: Vector2, angle: float) -> Vector2:
+	var best: Vector2 = _clamp_ruin_to_arena(center + Vector2.RIGHT.rotated(angle) * randf_range(RUIN_RADIUS_MIN, RUIN_RADIUS_MAX))
+	var best_gap: float = -INF
+	for _attempt in RESOURCE_PLACE_ATTEMPTS:
+		var a: float = angle + randf_range(-RUIN_ANGLE_JITTER_RAD, RUIN_ANGLE_JITTER_RAD)
+		var candidate: Vector2 = _clamp_ruin_to_arena(center + Vector2.RIGHT.rotated(a) * randf_range(RUIN_RADIUS_MIN, RUIN_RADIUS_MAX))
+		var gap: float = _ruin_free_gap(candidate)
+		if gap >= 0.0:
+			return candidate
+		if gap > best_gap:
+			best_gap = gap
+			best = candidate
+	return best
+
+
+## Зажимает точку спавна внутрь доступной арены: x в [ARENA_MIN.x + отступ,
+## ARENA_MAX.x - отступ], y аналогично. Границы берутся из Player.ARENA_MIN/MAX
+## (те же, что ограничивают перемещение игрока), отступ — ARENA_SPAWN_MARGIN.
+func _clamp_to_arena(pos: Vector2) -> Vector2:
+	return Vector2(
+		clampf(pos.x, Player.ARENA_MIN.x + ARENA_SPAWN_MARGIN, Player.ARENA_MAX.x - ARENA_SPAWN_MARGIN),
+		clampf(pos.y, Player.ARENA_MIN.y + ARENA_SPAWN_MARGIN, Player.ARENA_MAX.y - ARENA_SPAWN_MARGIN))
+
+
+## Клэмп позиции руины: как _clamp_to_arena, но с учётом смещения ящика с лутом
+## (AbandonedBuilding.CRATE_ANCHOR), чтобы и сам ящик оставался внутри отступа
+## ARENA_SPAWN_MARGIN от невидимых стен (а не на 4 px дальше, как было бы при
+## клэмпе только по позиции постройки).
+func _clamp_ruin_to_arena(pos: Vector2) -> Vector2:
+	var anchor: Vector2 = AbandonedBuilding.CRATE_ANCHOR
+	var min_pos: Vector2 = Vector2(
+		Player.ARENA_MIN.x + ARENA_SPAWN_MARGIN - minf(anchor.x, 0.0),
+		Player.ARENA_MIN.y + ARENA_SPAWN_MARGIN - minf(anchor.y, 0.0))
+	var max_pos: Vector2 = Vector2(
+		Player.ARENA_MAX.x - ARENA_SPAWN_MARGIN - maxf(anchor.x, 0.0),
+		Player.ARENA_MAX.y - ARENA_SPAWN_MARGIN - maxf(anchor.y, 0.0))
+	return Vector2(clampf(pos.x, min_pos.x, max_pos.x), clampf(pos.y, min_pos.y, max_pos.y))
+
+
+## Минимальный «запас» позиции руины относительно занятых точек, px
+## (>= 0 — позиция свободна; отрицательный — насколько перекрывается).
+func _ruin_free_gap(pos: Vector2) -> float:
+	var gap: float = INF
+	for record in _ruins:
+		var building_v: Variant = record.get("building")
+		if is_instance_valid(building_v) and building_v is Node2D:
+			gap = minf(gap, pos.distance_to((building_v as Node2D).global_position) - RUIN_MIN_SEPARATION)
+	for zone_pos in _collect_build_zone_positions():
+		gap = minf(gap, pos.distance_to(zone_pos) - RUIN_BUILD_ZONE_CLEARANCE)
+	for crate_pos in _collect_crate_positions():
+		gap = minf(gap, pos.distance_to(crate_pos) - RUIN_CRATE_CLEARANCE)
+	for point in _reserved_points:
+		gap = minf(gap, pos.distance_to(point) - RESOURCE_RUIN_CLEARANCE)
+	return gap
+
+
+## Спавнит ящик с лутом в руине (в центре фундамента) и охрану рядом с ним.
+func _spawn_ruin_crate(record: Dictionary, parent: Node, crate_scene: PackedScene = null) -> void:
+	var building_v: Variant = record.get("building")
+	if not is_instance_valid(building_v) or not (building_v is AbandonedBuilding):
+		return
+	var building: AbandonedBuilding = building_v as AbandonedBuilding
+	var scene: PackedScene = crate_scene
+	if scene == null:
+		scene = load(LOOT_CRATE_SCENE_PATH) as PackedScene
+	if scene == null:
+		return
+	var crate_node: Node = scene.instantiate()
+	if not crate_node is Node2D:
+		if crate_node != null:
+			crate_node.queue_free()
+		return
+	var crate: Node2D = crate_node as Node2D
+	parent.add_child(crate)
+	crate.name = "RuinLootCrate"
+	crate.global_position = building.global_position + building.get_crate_anchor()
+	record["crate"] = crate
+	_spawned_nodes.append(crate)
+	_spawn_ruin_guards(record, building, parent)
+
+
+## Спавнит 2–3 зомби-охранника вокруг ящика руины (режим guard: стоят на посту,
+## атакуют подошедшего игрока и мешают вскрыть ящик, пока живы).
+func _spawn_ruin_guards(record: Dictionary, building: AbandonedBuilding, parent: Node) -> void:
+	var zombie_scene: PackedScene = load(ZOMBIE_SCENE_PATH) as PackedScene
+	if zombie_scene == null:
+		return
+	var crate_pos: Vector2 = building.global_position + building.get_crate_anchor()
+	var guards: Array = []
+	var count: int = randi_range(RUIN_GUARD_COUNT_MIN, RUIN_GUARD_COUNT_MAX)
+	for _i in count:
+		var z_node: Node = zombie_scene.instantiate()
+		if not z_node is Zombie:
+			if z_node != null:
+				z_node.queue_free()
+			break
+		var zombie: Zombie = z_node as Zombie
+		zombie.configure(RUIN_GUARD_TYPE, current_wave)
+		parent.add_child(zombie)
+		var offset: Vector2 = Vector2.RIGHT.rotated(randf() * TAU) * randf_range(RUIN_GUARD_OFFSET_MIN, RUIN_GUARD_OFFSET_MAX)
+		zombie.global_position = crate_pos + offset
+		# Слой 4 (Enemies) + группа "enemies": уязвимы для пуль/гранат игрока.
+		zombie.collision_layer = ZOMBIE_ENEMIES_LAYER_BIT
+		zombie.set_guard_mode(zombie.global_position)
+		if not zombie.is_in_group(ENEMIES_GROUP):
+			zombie.add_to_group(ENEMIES_GROUP)
+		guards.append(zombie)
+		_ruin_guards.append(zombie)
+		_spawned_nodes.append(zombie)
+	record["guards"] = guards
+
+
+## Убирает охрану руин (вызывается при наступлении ночи): снимаем с группы
+## "enemies" сразу, чтобы подсчёт живых врагов не ждал queue_free.
+func _clear_ruin_guards() -> void:
+	for zombie in _ruin_guards:
+		if is_instance_valid(zombie):
+			zombie.remove_from_group(ENEMIES_GROUP)
+			zombie.queue_free()
+	_ruin_guards.clear()
+	for record in _ruins:
+		record["guards"] = []
+
+
+## Утреннее обновление руин: в пустой руине (ящик уже вскрыт/удалён) с шансом
+## 35% появляется новый ящик с лутом и свежая охрана.
+func _refresh_ruins_on_dawn() -> void:
+	if _ruins.is_empty():
+		return
+	var center_node: Node2D = _get_campfire_node()
+	if center_node == null:
+		return
+	var parent: Node = center_node.get_parent()
+	if parent == null:
+		return
+	var crate_scene: PackedScene = load(LOOT_CRATE_SCENE_PATH) as PackedScene
+	for record in _ruins:
+		if not is_instance_valid(record.get("building")):
+			continue
+		if _ruin_has_crate(record):
+			continue
+		if randf() >= RUIN_CRATE_RESPAWN_CHANCE:
+			continue
+		_spawn_ruin_crate(record, parent, crate_scene)
+
+
+## true, если в руине ещё лежит невскрытый ящик (ссылка валидна и не удаляется).
+func _ruin_has_crate(record: Dictionary) -> bool:
+	var crate: Variant = record.get("crate")
+	if crate == null:
+		return false
+	if not is_instance_valid(crate) or not (crate is Node):
+		record["crate"] = null
+		return false
+	if (crate as Node).is_queued_for_deletion():
+		record["crate"] = null
+		return false
+	return true
+
+
+## --- Процедурный разброс ресурсов -------------------------------------------
+
+## Старт забега: возле базы остаётся 1–2 базовых ресурса, остальные 6–8 деревьев
+## и куч металлолома уезжают в случайные точки на 360..950 px от Костра.
+## Существующие узлы из Main.tscn переставляются, недостающие — доспавниваются.
+func _scatter_resources(center: Vector2, parent: Node) -> void:
+	var existing: Array[ResourceNode] = _collect_resource_nodes()
+	var pool: Array[ResourceNode] = existing.duplicate()
+	pool.shuffle()
+	var base_count: int = mini(randi_range(BASE_RESOURCE_COUNT_MIN, BASE_RESOURCE_COUNT_MAX), pool.size())
+	var far_nodes: Array[ResourceNode] = []
+	# 1) 1–2 базовых ресурса в кольце 235..300 px от Костра.
+	for i in base_count:
+		var node: ResourceNode = pool[i]
+		var pos: Vector2 = _pick_resource_position(center, BASE_RESOURCE_RADIUS_MIN, BASE_RESOURCE_RADIUS_MAX)
+		node.global_position = pos
+		_reserved_points.append(pos)
+	# 2) Остальные существующие узлы — на дальние позиции (360..950 px).
+	var far_wood: int = 0
+	var far_scrap: int = 0
+	for i in range(base_count, pool.size()):
+		var node: ResourceNode = pool[i]
+		var pos: Vector2 = _pick_resource_position(center, FAR_RESOURCE_RADIUS_MIN, FAR_RESOURCE_RADIUS_MAX)
+		node.global_position = pos
+		_reserved_points.append(pos)
+		far_nodes.append(node)
+		if node.get_resource_type() == "scrap":
+			far_scrap += 1
+		else:
+			far_wood += 1
+	# 3) Доспавниваем новые узлы до 6–8 дальних (тип выбираем по балансу wood/scrap).
+	var far_target: int = randi_range(FAR_RESOURCE_COUNT_MIN, FAR_RESOURCE_COUNT_MAX)
+	var placed_far: int = far_nodes.size()
+	while placed_far < far_target:
+		var res_type: String = "wood" if far_wood <= far_scrap else "scrap"
+		var new_node: ResourceNode = _spawn_resource_node(parent, res_type)
+		if new_node == null:
+			break
+		var pos: Vector2 = _pick_resource_position(center, FAR_RESOURCE_RADIUS_MIN, FAR_RESOURCE_RADIUS_MAX)
+		new_node.global_position = pos
+		_reserved_points.append(pos)
+		placed_far += 1
+		if res_type == "scrap":
+			far_scrap += 1
+		else:
+			far_wood += 1
+
+
+## Инстансит новый ResourceNode из сцены, настраивает тип и кладёт в parent.
+func _spawn_resource_node(parent: Node, res_type: String) -> ResourceNode:
+	var scene: PackedScene = load(RESOURCE_SCENE_PATH) as PackedScene
+	if scene == null:
+		return null
+	var instance: Node = scene.instantiate()
+	if not instance is ResourceNode:
+		if instance != null:
+			instance.queue_free()
+		return null
+	var node: ResourceNode = instance as ResourceNode
+	node.configure(res_type)
+	node.name = "SpawnedScrapNode" if res_type == "scrap" else "SpawnedWoodNode"
+	parent.add_child(node)
+	_spawned_nodes.append(node)
+	return node
+
+
+## Случайная свободная точка в кольце r_min..r_max вокруг Костра: позиция
+## принимается, только если выдержаны зазоры от базы, слотов, руин, ящиков и
+## уже расставленных ресурсов; иначе берётся лучшая из попыток.
+## Точка всегда зажимается внутрь арены с отступом ARENA_SPAWN_MARGIN от стен.
+func _pick_resource_position(center: Vector2, r_min: float, r_max: float) -> Vector2:
+	var best: Vector2 = _clamp_to_arena(center + Vector2.RIGHT.rotated(randf() * TAU) * randf_range(r_min, r_max))
+	var best_gap: float = -INF
+	for _attempt in RESOURCE_PLACE_ATTEMPTS:
+		var candidate: Vector2 = _clamp_to_arena(center + Vector2.RIGHT.rotated(randf() * TAU) * randf_range(r_min, r_max))
+		var gap: float = _resource_free_gap(candidate)
+		if gap >= 0.0:
+			return candidate
+		if gap > best_gap:
+			best_gap = gap
+			best = candidate
+	return best
+
+
+## Минимальный «запас» позиции ресурса относительно занятых точек, px
+## (>= 0 — позиция свободна; отрицательный — насколько перекрывается).
+func _resource_free_gap(pos: Vector2) -> float:
+	var gap: float = INF
+	for zone_pos in _collect_build_zone_positions():
+		gap = minf(gap, pos.distance_to(zone_pos) - RESOURCE_BUILD_ZONE_CLEARANCE)
+	for record in _ruins:
+		var building_v: Variant = record.get("building")
+		if is_instance_valid(building_v) and building_v is Node2D:
+			gap = minf(gap, pos.distance_to((building_v as Node2D).global_position) - RESOURCE_RUIN_CLEARANCE)
+	for crate_pos in _collect_crate_positions():
+		gap = minf(gap, pos.distance_to(crate_pos) - RESOURCE_CRATE_CLEARANCE)
+	for point in _reserved_points:
+		gap = minf(gap, pos.distance_to(point) - RESOURCE_SPACING)
+	return gap
+
+
+## Каждый новый рассвет: с шансом 50% на окраинах карты (700..950 px)
+## появляются 1–2 свежих ресурса (дерево или металлолом).
+func _spawn_dawn_resources() -> void:
+	if randf() >= DAY_RESOURCE_CHANCE:
+		return
+	var center_node: Node2D = _get_campfire_node()
+	if center_node == null:
+		return
+	var parent: Node = center_node.get_parent()
+	if parent == null:
+		return
+	var center: Vector2 = center_node.global_position
+	var count: int = randi_range(DAY_RESOURCE_SPAWN_MIN, DAY_RESOURCE_SPAWN_MAX)
+	for _i in count:
+		var res_type: String = "wood" if randf() < 0.5 else "scrap"
+		var node: ResourceNode = _spawn_resource_node(parent, res_type)
+		if node == null:
+			return
+		var pos: Vector2 = _pick_resource_position(center, DAY_RESOURCE_RADIUS_MIN, DAY_RESOURCE_RADIUS_MAX)
+		node.global_position = pos
+		_reserved_points.append(pos)
+
+
+## --- Вспомогательные сборщики точек -----------------------------------------
+
+## Все существующие на карте узлы ресурсов (по группам "wood_node" / "scrap_node").
+func _collect_resource_nodes() -> Array[ResourceNode]:
+	var nodes: Array[ResourceNode] = []
+	for group_name: String in ["wood_node", "scrap_node"]:
+		for node in get_tree().get_nodes_in_group(group_name):
+			if node is ResourceNode and not nodes.has(node):
+				nodes.append(node as ResourceNode)
+	return nodes
+
+
+## Мировые позиции всех слотов постройки (группа "build_zone").
+func _collect_build_zone_positions() -> Array[Vector2]:
+	var positions: Array[Vector2] = []
+	for node in get_tree().get_nodes_in_group(BUILD_ZONE_GROUP):
+		if node is Node2D and is_instance_valid(node):
+			positions.append((node as Node2D).global_position)
+	return positions
+
+
+## Мировые позиции всех активных ящиков с лутом (группа "loot_crate").
+func _collect_crate_positions() -> Array[Vector2]:
+	var positions: Array[Vector2] = []
+	for node in get_tree().get_nodes_in_group(LOOT_CRATE_GROUP):
+		if not (node is Node2D) or not is_instance_valid(node):
+			continue
+		if (node as Node).is_queued_for_deletion():
+			continue
+		positions.append((node as Node2D).global_position)
+	return positions
+
+
+## Узел Костра (группа "campfire") или null, если сцена без Костра.
+func _get_campfire_node() -> Node2D:
+	var node: Node = get_tree().get_first_node_in_group(CAMPFIRE_GROUP)
+	if node is Node2D and is_instance_valid(node):
+		return node as Node2D
+	return null
