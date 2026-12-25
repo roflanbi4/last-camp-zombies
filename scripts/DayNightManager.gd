@@ -21,6 +21,8 @@ const CYCLE_DURATION: float = DAY_DURATION + DUSK_DURATION + NIGHT_DURATION
 ## Группа врагов (Zombie добавляется в неё в _ready). Пока в группе есть живые
 ## враги, ночная фаза не завершается, даже если таймер ночи дошёл до нуля.
 const ENEMIES_GROUP: String = "enemies"
+## Короткая пауза перед рассветом после зачистки волны, сек.
+const WAVE_CLEARED_DELAY: float = 1.0
 
 ## Строковые имена фаз (используются в HUD через signal time_updated).
 const PHASE_DAY_NAME: String = "DAY"
@@ -38,6 +40,9 @@ signal dusk_started(wave: int)
 signal night_started(wave: int)
 ## Регулярное обновление таймера для HUD (раз в кадр).
 signal time_updated(time_left: float, phase: String)
+## Волна зачищена: все зомби текущей волны выпущены и уничтожены (HUD показывает
+## всплывающий текст «Волна зачищена!»), через WAVE_CLEARED_DELAY начнётся DAY.
+signal wave_cleared(wave: int)
 
 ## Текущая фаза суток.
 var current_phase: Phase = Phase.DAY
@@ -47,6 +52,12 @@ var time_left: float = DAY_DURATION
 var current_wave: int = 1
 
 var _announced: bool = false
+## Все зомби текущей волны уже заспавнены (сообщает WaveSpawner).
+var _wave_spawns_done: bool = false
+## Волна уже засчитана зачищенной (защита от повторного запуска рассвета).
+var _wave_cleared: bool = false
+## Остаток паузы перед рассветом после зачистки (-1.0 — пауза не идёт).
+var _dawn_delay_left: float = -1.0
 
 
 func _ready() -> void:
@@ -55,6 +66,7 @@ func _ready() -> void:
 	current_phase = Phase.DAY
 	time_left = DAY_DURATION
 	current_wave = 1
+	_reset_wave_clear_state()
 
 
 func _process(delta: float) -> void:
@@ -72,6 +84,21 @@ func reset_cycle() -> void:
 	time_left = DAY_DURATION
 	current_wave = 1
 	_announced = false
+	_reset_wave_clear_state()
+
+
+## Вызывает WaveSpawner, когда все зомби текущей волны уже выпущены на поле.
+## После этого, как только группа "enemies" опустеет, ночь сразу сменится днём.
+func notify_wave_spawns_done() -> void:
+	if current_phase == Phase.NIGHT:
+		_wave_spawns_done = true
+
+
+## Сбрасывает состояние «волна зачищена» (новая фаза / новый цикл).
+func _reset_wave_clear_state() -> void:
+	_wave_spawns_done = false
+	_wave_cleared = false
+	_dawn_delay_left = -1.0
 
 
 ## Пропускает текущую фазу и сразу начинает ночь текущей волны (для отладки/скипа).
@@ -100,7 +127,25 @@ func get_phase_name() -> String:
 ## Продвигает таймер и при необходимости переключает фазы (учёт «перебора» delta).
 ## Ночная фаза не завершается, пока на карте остаются живые враги: таймер
 ## держится на нуле, а переход на DAY происходит только после их гибели.
+## Если все зомби волны уже заспавнены и уничтожены — не ждём конца таймера
+## ночи, а сразу запускаем короткую паузу WAVE_CLEARED_DELAY и рассвет (DAY).
 func _advance_time(delta: float) -> void:
+	if current_phase == Phase.NIGHT:
+		if _dawn_delay_left >= 0.0:
+			# Идёт короткая пауза после зачистки волны: таймер ночи держим на нуле.
+			_dawn_delay_left -= delta
+			if _dawn_delay_left <= 0.0:
+				_dawn_delay_left = -1.0
+				_enter_wave_cleared_day()
+			time_left = 0.0
+			time_updated.emit(time_left, get_phase_name())
+			return
+		if _can_start_dawn_delay():
+			_dawn_delay_left = WAVE_CLEARED_DELAY
+			time_left = 0.0
+			wave_cleared.emit(current_wave)
+			time_updated.emit(time_left, get_phase_name())
+			return
 	time_left -= delta
 	while time_left <= 0.0:
 		# Ночь «зависает» на нуле, пока есть живые враги (группа "enemies").
@@ -111,6 +156,23 @@ func _advance_time(delta: float) -> void:
 		_enter_next_phase()
 		time_left -= overflow
 	time_updated.emit(time_left, get_phase_name())
+
+
+## Можно ли запустить досрочный рассвет: идёт ночь, все зомби волны уже
+## заспавнены, на карте нет живых врагов, волна ещё не засчитана зачищенной.
+func _can_start_dawn_delay() -> bool:
+	if current_phase != Phase.NIGHT:
+		return false
+	if _wave_cleared or not _wave_spawns_done:
+		return false
+	return not _has_living_enemies()
+
+
+## Досрочный рассвет после зачистки волны: номер волны растёт, включается DAY.
+func _enter_wave_cleared_day() -> void:
+	_wave_cleared = true
+	current_wave += 1
+	_enter_phase(Phase.DAY)
 
 
 ## true, если на сцене есть хотя бы один живой враг (группа "enemies").
@@ -141,6 +203,7 @@ func _enter_next_phase() -> void:
 func _enter_phase(phase: Phase) -> void:
 	current_phase = phase
 	time_left = _phase_duration(phase)
+	_reset_wave_clear_state()
 	_emit_phase_started(phase)
 
 

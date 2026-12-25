@@ -16,6 +16,18 @@ const REPAIR_AMOUNT: int = 15
 ## Сколько HP восстанавливает костру один тик ремонта в фазе DAY.
 const CAMPFIRE_HEAL_AMOUNT: int = 10
 
+## Визуал ремонта: пунктирная зелёная линия от мастерской к цели + летящая искра.
+const REPAIR_BEAM_COLOR: Color = Color(0.35, 1.0, 0.5, 0.9)
+const REPAIR_BEAM_SPARK_COLOR: Color = Color(0.75, 1.0, 0.75, 1.0)
+const REPAIR_BEAM_WIDTH: float = 2.0
+const REPAIR_BEAM_DASH_LENGTH: float = 7.0
+const REPAIR_BEAM_DASH_GAP: float = 6.0
+const REPAIR_BEAM_SPARK_SIZE: float = 4.0
+const REPAIR_BEAM_FLIGHT_TIME: float = 0.35
+const REPAIR_BEAM_FADE_TIME: float = 0.2
+## Слой отрисовки луча ремонта: поверх построек, под HUD-элементами.
+const REPAIR_BEAM_Z_INDEX: int = 6
+
 ## Множитель ремонта от уровней улучшения здания (по умолчанию 1.0).
 var repair_multiplier: float = 1.0
 
@@ -84,6 +96,8 @@ func _on_repair_tick() -> void:
 		if node.has_method("is_damaged") and not node.is_damaged():
 			continue
 		node.heal(maxi(roundi(float(REPAIR_AMOUNT) * repair_multiplier), 1))
+		if node is Node2D:
+			_spawn_repair_beam((node as Node2D).global_position)
 	_heal_campfire()
 
 
@@ -98,6 +112,8 @@ func _heal_campfire() -> void:
 	if not _is_campfire_damaged(campfire):
 		return
 	campfire.heal(CAMPFIRE_HEAL_AMOUNT)
+	if campfire is Node2D:
+		_spawn_repair_beam((campfire as Node2D).global_position)
 
 
 ## true, если Костёр жив и его HP меньше максимума (есть что лечить).
@@ -107,6 +123,50 @@ func _is_campfire_damaged(campfire: Node) -> bool:
 	if campfire.has_method("get_hp") and campfire.has_method("get_max_hp"):
 		return int(campfire.get_hp()) < int(campfire.get_max_hp())
 	return true
+
+
+## Визуальный луч ремонта: пунктирная зелёная линия от мастерской к цели и
+## яркая искра, летящая по ней за REPAIR_BEAM_FLIGHT_TIME; затем всё гаснет.
+func _spawn_repair_beam(target_global_pos: Vector2) -> void:
+	if not is_inside_tree() or get_parent() == null:
+		return
+	var start: Vector2 = global_position
+	var to_target: Vector2 = target_global_pos - start
+	var distance: float = to_target.length()
+	if distance < 1.0:
+		return
+	var dir: Vector2 = to_target / distance
+	var beam: Node2D = Node2D.new()
+	beam.name = "RepairBeam"
+	beam.z_index = REPAIR_BEAM_Z_INDEX
+	get_parent().add_child(beam)
+	beam.global_position = start
+	# Пунктир: набор коротких Line2D-штрихов вдоль направления к цели.
+	var period: float = REPAIR_BEAM_DASH_LENGTH + REPAIR_BEAM_DASH_GAP
+	var dash_start: float = 0.0
+	while dash_start < distance:
+		var dash_end: float = minf(dash_start + REPAIR_BEAM_DASH_LENGTH, distance)
+		var dash: Line2D = Line2D.new()
+		dash.name = "Dash"
+		dash.width = REPAIR_BEAM_WIDTH
+		dash.default_color = REPAIR_BEAM_COLOR
+		dash.points = PackedVector2Array([dir * dash_start, dir * dash_end])
+		beam.add_child(dash)
+		dash_start += period
+	# Яркая искра, летящая от мастерской к цели.
+	var spark: ColorRect = ColorRect.new()
+	spark.name = "Spark"
+	spark.color = REPAIR_BEAM_SPARK_COLOR
+	spark.size = Vector2(REPAIR_BEAM_SPARK_SIZE, REPAIR_BEAM_SPARK_SIZE)
+	spark.position = -spark.size * 0.5
+	spark.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	beam.add_child(spark)
+	var tween: Tween = beam.create_tween()
+	tween.set_parallel(true)
+	tween.tween_property(spark, "position", to_target - spark.size * 0.5, REPAIR_BEAM_FLIGHT_TIME)
+	tween.tween_property(beam, "modulate:a", 0.0, REPAIR_BEAM_FLIGHT_TIME + REPAIR_BEAM_FADE_TIME)
+	tween.set_parallel(false)
+	tween.tween_callback(beam.queue_free)
 
 
 ## Возвращает Timer ремонта с именем "RepairTimer" (берёт существующий или создаёт).

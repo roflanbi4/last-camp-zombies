@@ -54,6 +54,8 @@ func _on_night_started(wave: int) -> void:
 	_wave = maxi(wave, 1)
 	_build_wave(_wave)
 	if _spawn_queue.is_empty():
+		# Очередь пуста — волна уже «заспавнена», DayNightManager может её засчитать.
+		DayNightManager.notify_wave_spawns_done()
 		return
 	_spawn_center = _resolve_center()
 	if _spawn_timer != null:
@@ -91,15 +93,20 @@ func _build_wave(wave: int) -> void:
 
 
 ## Один тик спавна: достаём тип из очереди и создаём зомби.
+## Когда очередь пустеет, сообщаем DayNightManager, что все зомби волны
+## заспавнены — после их гибели ночь сразу сменится днём (досрочный рассвет).
 func _on_spawn_tick() -> void:
 	if _spawn_queue.is_empty():
 		if _spawn_timer != null:
 			_spawn_timer.stop()
+		DayNightManager.notify_wave_spawns_done()
 		return
 	var type: String = _spawn_queue.pop_front()
 	_spawn_zombie(type)
-	if _spawn_queue.is_empty() and _spawn_timer != null:
-		_spawn_timer.stop()
+	if _spawn_queue.is_empty():
+		if _spawn_timer != null:
+			_spawn_timer.stop()
+		DayNightManager.notify_wave_spawns_done()
 
 
 func _spawn_zombie(type: String) -> void:

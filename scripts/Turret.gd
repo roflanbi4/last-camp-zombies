@@ -23,6 +23,19 @@ const ENEMIES_GROUP: String = "enemies"
 ## Половина угла конуса огнемёта, градусы (по 30° в каждую сторону от ствола).
 @export var cone_half_angle_deg: float = 30.0
 
+## Уровень турели (1 — базовая). На 3-м уровне турель эволюционирует:
+## пулемёт бьёт двойным веером, огнемёт получает широкий ярко-голубой конус.
+var level: int = 1
+
+## Уровень эволюции турели.
+const EVOLUTION_LEVEL: int = 3
+## Полуугол разброса сдвоенного залпа пулемёта (вокруг оси прицела), градусы.
+const DOUBLE_SHOT_SPREAD_DEG: float = 7.0
+## Множитель полуугла конуса огнемёта на 3-м уровне (широкое пламя).
+const EVOLVED_CONE_HALF_ANGLE_MULT: float = 1.5
+## Цвет пламени огнемёта на 3-м уровне (ярко-голубое пламя).
+const EVOLVED_FLAME_CONE_COLOR: Color = Color(0.35, 0.75, 1.0, 0.55)
+
 ## Визуал струи огня: полупрозрачный оранжевый конус перед дулом.
 const FLAME_CONE_COLOR: Color = Color(1.0, 0.52, 0.1, 0.45)
 ## Время жизни конуса огня (фейд через Tween), сек.
@@ -175,21 +188,44 @@ func _get_effective_damage() -> int:
 
 
 
-## Пулемёт: спавнит снаряд в сторону прицела.
+## true, если турель прокачана до 3-го уровня и эволюционировала.
+func is_evolved() -> bool:
+	return level >= EVOLUTION_LEVEL
+
+
+## Пулемёт: спавнит снаряд в сторону прицела. На 3-м уровне — сдвоенный залп
+## двумя пулями веером с небольшим разбросом угла вокруг оси прицела.
 func _fire_machinegun() -> void:
 	if bullet_scene == null:
 		push_warning("Turret: bullet_scene не назначена для пулемёта.")
 		return
+	if is_evolved():
+		var half_spread: float = deg_to_rad(DOUBLE_SHOT_SPREAD_DEG) * 0.5
+		_spawn_machinegun_bullet(_facing.rotated(-half_spread))
+		_spawn_machinegun_bullet(_facing.rotated(half_spread))
+	else:
+		_spawn_machinegun_bullet(_facing)
+	SoundManager.play("shoot", MACHINEGUN_SOUND_DB)
+	_play_muzzle_flash()
+	_play_recoil()
+	_spawn_shell_casing()
+
+
+## Спавнит один снаряд пулемёта, летящий в направлении dir.
+func _spawn_machinegun_bullet(dir: Vector2) -> void:
 	var instance: Node = bullet_scene.instantiate()
 	_spawn_bullet_parent().add_child(instance)
 	if instance is Node2D:
 		(instance as Node2D).global_position = global_position
 	if instance is Bullet:
-		(instance as Bullet).launch(_facing, _get_effective_damage())
-	SoundManager.play("shoot", MACHINEGUN_SOUND_DB)
-	_play_muzzle_flash()
-	_play_recoil()
-	_spawn_shell_casing()
+		(instance as Bullet).launch(dir, _get_effective_damage())
+
+
+## Полуугол конуса огнемёта с учётом эволюции (на 3-м уровне — шире).
+func _get_effective_cone_half_angle_deg() -> float:
+	if is_evolved():
+		return cone_half_angle_deg * EVOLVED_CONE_HALF_ANGLE_MULT
+	return cone_half_angle_deg
 
 
 ## Огнемёт: наносит урон всем врагам в конусе перед стволом в радиусе атаки.
@@ -229,8 +265,8 @@ func _spawn_flame_cone() -> void:
 		origin = _muzzle.global_position
 	var cone: Polygon2D = Polygon2D.new()
 	cone.name = "FlameCone"
-	cone.color = FLAME_CONE_COLOR
-	cone.polygon = _build_cone_points(attack_range, cone_half_angle_deg)
+	cone.color = EVOLVED_FLAME_CONE_COLOR if is_evolved() else FLAME_CONE_COLOR
+	cone.polygon = _build_cone_points(attack_range, _get_effective_cone_half_angle_deg())
 	cone.z_index = 1
 	_spawn_bullet_parent().add_child(cone)
 	cone.global_position = origin
@@ -260,7 +296,7 @@ func _is_in_flame_cone(to_enemy: Vector2, range_sq: float) -> bool:
 		return false
 	if dist_sq <= 1.0:
 		return true
-	var cos_limit: float = cos(deg_to_rad(cone_half_angle_deg))
+	var cos_limit: float = cos(deg_to_rad(_get_effective_cone_half_angle_deg()))
 	return _facing.dot(to_enemy / sqrt(dist_sq)) >= cos_limit
 
 

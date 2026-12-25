@@ -85,6 +85,23 @@ const HP_BAR_EMPTY_COLOR: Color = Color(0.9, 0.15, 0.15, 1.0)
 const DAMAGE_TEXT_COLOR: Color = Color(1.0, 0.35, 0.3)
 const DAMAGE_TEXT_OFFSET_Y: float = -26.0
 const AUTO_FIRE_SOUND_DB: float = -10.0
+## Короткая жёлто-оранжевая вспышка света у оружия при выстреле (0.06 с, как у турели).
+const MUZZLE_LIGHT_COLOR: Color = Color(1.0, 0.82, 0.45, 1.0)
+const MUZZLE_LIGHT_ENERGY: float = 2.0
+const MUZZLE_LIGHT_TIME: float = 0.06
+const MUZZLE_LIGHT_TEXTURE_SIZE: int = 64
+## Масштаб текстуры вспышки: радиус света = MUZZLE_LIGHT_TEXTURE_SIZE * scale / 2.
+const MUZZLE_LIGHT_TEXTURE_SCALE: float = 0.9
+## Смещение вспышки от центра игрока в сторону выстрела, px.
+const MUZZLE_LIGHT_OFFSET: float = 16.0
+## Точки радиального градиента вспышки [offset, alpha]: плавное затухание к краю.
+const MUZZLE_LIGHT_GRADIENT_STOPS: Array = [
+	[0.0, 1.0],
+	[0.3, 0.75],
+	[0.6, 0.35],
+	[0.85, 0.10],
+	[1.0, 0.0],
+]
 ## Крит-рубка: каждый N-й успешный удар добычи даёт ×2 ресурса.
 const CRIT_EVERY_HITS: int = 3
 const CRIT_MULTIPLIER: int = 2
@@ -193,6 +210,9 @@ var _shake_time_left: float = 0.0
 var _shake_duration: float = 0.0
 var _shake_strength: float = 0.0
 var _camera: Camera2D = null
+## Вспышка света у оружия при выстреле (создаётся программно в _ready).
+var _muzzle_light: PointLight2D = null
+var _muzzle_light_tween: Tween = null
 
 @onready var _gather_area: Area2D = get_node_or_null("GatherArea") as Area2D
 @onready var _backpack_anchor: Node2D = get_node_or_null("Visuals/BackpackAnchor") as Node2D
@@ -218,6 +238,7 @@ func _ready() -> void:
 		_backpack_origin_x = _backpack_anchor.position.x
 	_apply_backpack_facing()
 	_setup_drone_visual()
+	_build_muzzle_light()
 	# Первый player_hp_changed шлём отложенно, чтобы HUD успел подключиться.
 	_announce_hp.call_deferred()
 
@@ -834,13 +855,76 @@ func _on_auto_fire_tick() -> void:
 	var target: Node2D = _find_nearest_enemy(AUTO_FIRE_RANGE)
 	if target == null:
 		return
+	var fire_dir: Vector2 = target.global_position - global_position
 	var instance: Node = bullet_scene.instantiate()
 	get_parent().add_child(instance)
 	if instance is Node2D:
 		(instance as Node2D).global_position = global_position
 	if instance is Bullet:
-		(instance as Bullet).launch(target.global_position - global_position, AUTO_FIRE_DAMAGE)
+		(instance as Bullet).launch(fire_dir, AUTO_FIRE_DAMAGE)
+	_play_muzzle_light(fire_dir)
 	SoundManager.play("shoot", AUTO_FIRE_SOUND_DB, 0.08)
+
+
+## Создаёт PointLight2D вспышки у оружия (радиальный градиент, аддитивный режим).
+func _build_muzzle_light() -> void:
+	if _muzzle_light != null and is_instance_valid(_muzzle_light):
+		return
+	if has_node("MuzzleLight"):
+		_muzzle_light = get_node("MuzzleLight") as PointLight2D
+		if _muzzle_light != null:
+			return
+	_muzzle_light = PointLight2D.new()
+	_muzzle_light.name = "MuzzleLight"
+	_muzzle_light.texture = _make_radial_light_texture(MUZZLE_LIGHT_TEXTURE_SIZE, MUZZLE_LIGHT_GRADIENT_STOPS)
+	_muzzle_light.color = MUZZLE_LIGHT_COLOR
+	_muzzle_light.energy = 0.0
+	_muzzle_light.texture_scale = MUZZLE_LIGHT_TEXTURE_SCALE
+	_muzzle_light.blend_mode = Light2D.BLEND_MODE_ADD
+	_muzzle_light.enabled = false
+	add_child(_muzzle_light)
+
+
+## Радиальная текстура света (белый градиент по точкам [offset, alpha], alpha = 0 на краю).
+func _make_radial_light_texture(size: int, stops: Array) -> GradientTexture2D:
+	var gradient: Gradient = Gradient.new()
+	gradient.set_color(0, Color(1.0, 1.0, 1.0, 1.0))
+	gradient.set_color(1, Color(1.0, 1.0, 1.0, 0.0))
+	for stop in stops:
+		var data: Array = stop as Array
+		var offset: float = float(data[0])
+		if offset <= 0.0 or offset >= 1.0:
+			continue
+		gradient.add_point(offset, Color(1.0, 1.0, 1.0, float(data[1])))
+	var texture: GradientTexture2D = GradientTexture2D.new()
+	texture.gradient = gradient
+	texture.width = size
+	texture.height = size
+	texture.fill = GradientTexture2D.FILL_RADIAL
+	texture.fill_from = Vector2(0.5, 0.5)
+	texture.fill_to = Vector2(1.0, 0.5)
+	return texture
+
+
+## Вспыхивает светом у оружия в сторону выстрела на 0.06 с и плавно гасит его.
+func _play_muzzle_light(dir: Vector2) -> void:
+	if _muzzle_light == null or not is_instance_valid(_muzzle_light) or not is_inside_tree():
+		return
+	var aim: Vector2 = dir.normalized() if dir.length_squared() > 0.0001 else _last_move_dir
+	_muzzle_light.global_position = global_position + aim * MUZZLE_LIGHT_OFFSET
+	if _muzzle_light_tween != null and _muzzle_light_tween.is_valid():
+		_muzzle_light_tween.kill()
+	_muzzle_light.enabled = true
+	_muzzle_light.energy = MUZZLE_LIGHT_ENERGY
+	_muzzle_light_tween = create_tween()
+	_muzzle_light_tween.tween_property(_muzzle_light, "energy", 0.0, MUZZLE_LIGHT_TIME)
+	_muzzle_light_tween.tween_callback(_on_muzzle_light_finished)
+
+
+## Гасит PointLight2D после завершения короткой вспышки.
+func _on_muzzle_light_finished() -> void:
+	if _muzzle_light != null and is_instance_valid(_muzzle_light):
+		_muzzle_light.enabled = false
 
 
 ## Возвращает Timer автострельбы с именем "AutoFireTimer" (берёт существующий или создаёт).

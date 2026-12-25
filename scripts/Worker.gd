@@ -36,6 +36,10 @@ const WALK_BOB_ANGLE: float = 0.12
 const WALK_BOB_RETURN_SPEED: float = 16.0
 const WOOD_COLOR: Color = Color(0.541, 0.353, 0.169)
 const SCRAP_COLOR: Color = Color(0.604, 0.639, 0.678)
+## Всплывающий текст «+1» при сдаче ресурса на склад: цвет по типу и смещение над складом.
+const WOOD_DELIVER_TEXT_COLOR: Color = Color(0.85, 0.6, 0.35)
+const SCRAP_DELIVER_TEXT_COLOR: Color = Color(0.75, 0.8, 0.85)
+const DELIVER_TEXT_OFFSET_Y: float = -26.0
 ## Тень под основанием рабочего (оврал, полупрозрачный, за визуалом).
 const SHADOW_COLOR: Color = Color(0, 0, 0, 0.35)
 const SHADOW_Z_INDEX: int = -1
@@ -115,13 +119,34 @@ func _physics_process(_delta: float) -> void:
 
 
 ## Склад забирает ресурсы через этот метод (см. StorageZone.gd).
+## При сдаче единицы ресурса над складом всплывает «+1» соответствующего цвета.
 func take_resource(res_type: String) -> bool:
 	var index: int = backpack.find(res_type)
 	if index == -1:
 		return false
 	backpack.remove_at(index)
 	_update_backpack_visuals()
+	_spawn_deliver_text(res_type)
 	return true
+
+
+## Всплывающий текст «+1» над складом (коричневый — дерево, серо-голубой — лом).
+func _spawn_deliver_text(res_type: String) -> void:
+	if get_parent() == null or not is_inside_tree():
+		return
+	var storage: Node2D = _target_storage
+	if storage == null or not is_instance_valid(storage):
+		storage = _find_nearest_storage()
+	if storage == null:
+		return
+	var color: Color = WOOD_DELIVER_TEXT_COLOR if res_type == GameManager.RES_WOOD else SCRAP_DELIVER_TEXT_COLOR
+	var jitter_x: float = randf_range(-6.0, 6.0)
+	FloatingText.spawn(
+		get_parent(),
+		storage.global_position + Vector2(jitter_x, DELIVER_TEXT_OFFSET_Y),
+		"+1",
+		color
+	)
 
 
 func is_full() -> bool:

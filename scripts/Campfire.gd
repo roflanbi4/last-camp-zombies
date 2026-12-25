@@ -112,6 +112,36 @@ const LAMP_LIGHT_GRADIENT_STOPS: Array = [
 	[1.0, 0.0],
 ]
 
+## Группа зон постройки (BuildZone): фонари не должны пересекаться со слотами.
+const BUILD_ZONE_GROUP: String = "build_zone"
+## Минимальная дистанция от столба-фонаря до любой зоны постройки, px.
+const LAMP_MIN_BUILD_ZONE_DISTANCE: float = 65.0
+## Шаг поиска безопасного угла фонаря (градусы) и максимальное отклонение от базового.
+const LAMP_ANGLE_SEARCH_STEP_DEG: float = 5.0
+const LAMP_ANGLE_SEARCH_RANGE_DEG: float = 90.0
+
+## «Форсаж Костра»: стоимость в дереве, лечение, длительность и множитель радиуса света.
+const FUEL_COST_WOOD: int = 15
+const FUEL_HEAL_AMOUNT: int = 50
+const FUEL_BOOST_DURATION: float = 6.0
+const FUEL_LIGHT_MULTIPLIER: float = 1.5
+## Добавка к энергии ореола света, пока действует форсаж.
+const FUEL_ENERGY_BONUS: float = 0.45
+## Поджог зомби при форсаже: радиус (расширенный радиус ореола, px), тик и урон за тик.
+const FUEL_BURN_RADIUS: float = 190.0
+const FUEL_BURN_TICK: float = 0.5
+const FUEL_BURN_DAMAGE: int = 10
+const ENEMIES_GROUP: String = "enemies"
+
+## Компактная оранжево-красная полоска HP над костром (видна, когда HP < максимума).
+const HP_BAR_WIDTH: float = 44.0
+const HP_BAR_HEIGHT: float = 5.0
+const HP_BAR_OFFSET_Y: float = -42.0
+const HP_BAR_BG_COLOR: Color = Color(0.0, 0.0, 0.0, 0.72)
+const HP_BAR_BORDER_COLOR: Color = Color(0.0, 0.0, 0.0, 0.85)
+const HP_BAR_FULL_COLOR: Color = Color(1.0, 0.52, 0.12, 1.0)
+const HP_BAR_EMPTY_COLOR: Color = Color(0.85, 0.12, 0.08, 1.0)
+
 ## Максимальный запас прочности костра.
 @export var max_hp: int = 500
 
@@ -134,6 +164,13 @@ var _ground_seed: float = 0.0
 var _halo: PointLight2D = null
 ## Искры от костра (CPUParticles2D, создаётся программно в _ready).
 var _sparks: CPUParticles2D = null
+## Полоска HP над костром: корневой узел и цветная заливка.
+var _hp_bar: Node2D = null
+var _hp_bar_fill: ColorRect = null
+## Остаток «Форсажа Костра», сек (0.0 — не активен).
+var _fuel_boost_left: float = 0.0
+## Таймер периодического поджога зомби во время форсажа.
+var _fuel_burn_timer: Timer = null
 
 ## Необязательный визуальный узел, который трясётся при ударе.
 @onready var _visual: Node2D = get_node_or_null("Visual") as Node2D
@@ -158,6 +195,8 @@ func _ready() -> void:
 	# Мета-бонус HP из GameManager (campfire_hp_lvl) применяется к забегу.
 	max_hp += int(GameManager.get_modifier("campfire_hp_bonus", 0))
 	current_hp = max_hp
+	_build_hp_bar()
+	_fuel_burn_timer = _setup_fuel_burn_timer()
 	# Первый hp_changed шлём отложенно: HUD главной сцены успевает подключиться
 	# к сигналу в своём _ready (он выполняется после _ready этого узла).
 	_announce_hp.call_deferred()
@@ -167,6 +206,11 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	if _is_destroyed:
 		return
+	# Отсчёт «Форсажа Костра»: по истечении возвращаем радиус света и гасим поджог.
+	if _fuel_boost_left > 0.0:
+		_fuel_boost_left = maxf(_fuel_boost_left - delta, 0.0)
+		if _fuel_boost_left <= 0.0:
+			_end_fuel_boost()
 	_pulse_time += delta
 	var wave: float = sin(_pulse_time * PULSE_SPEED)
 	if _visual != null:
@@ -176,7 +220,8 @@ func _process(delta: float) -> void:
 		var heat: float = wave * 0.5 + 0.5
 		_visual.modulate = Color(1.0, 0.90 + 0.10 * heat, 0.80 + 0.20 * heat)
 	if _halo != null:
-		_halo.energy = HALO_ENERGY + wave * PULSE_BRIGHTNESS
+		var boost_bonus: float = FUEL_ENERGY_BONUS if _fuel_boost_left > 0.0 else 0.0
+		_halo.energy = HALO_ENERGY + wave * PULSE_BRIGHTNESS + boost_bonus
 
 
 ## Создаёт тёплый оранжевый ореол света вокруг костра (радиальный градиент).
@@ -320,11 +365,71 @@ func _build_base_lamps() -> void:
 	lamps.name = LAMPS_NODE_NAME
 	lamps.z_index = LAMP_Z_INDEX
 	var light_texture: GradientTexture2D = _make_lamp_light_texture()
+	# Позиции всех зон постройки: угол каждого столба подбирается так, чтобы
+	# столб не пересекался со слотом Мастерской или другой постройки (>= 65 px).
+	var build_zone_positions: Array[Vector2] = _collect_build_zone_positions()
 	for angle_deg in LAMP_ANGLES_DEG:
-		lamps.add_child(_make_lamp_post(deg_to_rad(angle_deg), light_texture))
+		var safe_angle: float = _resolve_safe_lamp_angle(deg_to_rad(angle_deg), build_zone_positions)
+		lamps.add_child(_make_lamp_post(safe_angle, light_texture))
 	lamps.position = position
 	# Родитель в _ready ещё занят настройкой детей — добавляем отложенно.
 	lamps_parent.add_child.call_deferred(lamps)
+
+
+## Собирает мировые позиции всех зон постройки (BuildZone): и как соседей по
+## родителю (зона могла ещё не успеть добавиться в группу в своём _ready),
+## и из группы "build_zone" (на случай, если зоны лежат в другом контейнере).
+func _collect_build_zone_positions() -> Array[Vector2]:
+	var positions: Array[Vector2] = []
+	var parent_node: Node = get_parent()
+	if parent_node != null:
+		for child in parent_node.get_children():
+			if child is BuildZone and child is Node2D:
+				positions.append((child as Node2D).global_position)
+	if is_inside_tree():
+		for node in get_tree().get_nodes_in_group(BUILD_ZONE_GROUP):
+			if node is Node2D:
+				var pos: Vector2 = (node as Node2D).global_position
+				if not positions.has(pos):
+					positions.append(pos)
+	return positions
+
+
+## Подбирает безопасный угол фонаря: если на базовом угле столб ближе 65 px
+## к любой зоне постройки — ищет ближайший безопасный угол в пределах ±90°
+## шагом 5°. Если безопасного угла нет — возвращает угол с максимальным зазором.
+func _resolve_safe_lamp_angle(preferred_angle: float, build_zone_positions: Array[Vector2]) -> float:
+	if build_zone_positions.is_empty():
+		return preferred_angle
+	if _is_lamp_angle_safe(preferred_angle, build_zone_positions):
+		return preferred_angle
+	var steps: int = int(round(LAMP_ANGLE_SEARCH_RANGE_DEG / LAMP_ANGLE_SEARCH_STEP_DEG))
+	var step_rad: float = deg_to_rad(LAMP_ANGLE_SEARCH_STEP_DEG)
+	var best_angle: float = preferred_angle
+	var best_distance: float = _min_lamp_distance_to_zones(preferred_angle, build_zone_positions)
+	for i in range(1, steps + 1):
+		for dir_sign in [1.0, -1.0]:
+			var candidate: float = preferred_angle + float(dir_sign) * float(i) * step_rad
+			if _is_lamp_angle_safe(candidate, build_zone_positions):
+				return candidate
+			var candidate_distance: float = _min_lamp_distance_to_zones(candidate, build_zone_positions)
+			if candidate_distance > best_distance:
+				best_distance = candidate_distance
+				best_angle = candidate
+	return best_angle
+
+
+func _is_lamp_angle_safe(angle_rad: float, build_zone_positions: Array[Vector2]) -> bool:
+	return _min_lamp_distance_to_zones(angle_rad, build_zone_positions) >= LAMP_MIN_BUILD_ZONE_DISTANCE
+
+
+## Минимальная дистанция от столба на угле angle_rad (радиус LAMP_RADIUS) до зон.
+func _min_lamp_distance_to_zones(angle_rad: float, build_zone_positions: Array[Vector2]) -> float:
+	var lamp_global: Vector2 = global_position + Vector2.RIGHT.rotated(angle_rad) * LAMP_RADIUS
+	var min_dist: float = INF
+	for zone_pos in build_zone_positions:
+		min_dist = minf(min_dist, lamp_global.distance_to(zone_pos))
+	return min_dist
 
 
 ## Один столб-фонарь: тень, основание, столб, корпус с тёплой линзой и PointLight2D.
@@ -385,6 +490,7 @@ func take_damage(amount: int) -> void:
 		return
 	current_hp = maxi(current_hp - amount, 0)
 	_play_hit_feedback()
+	_refresh_hp_bar()
 	hp_changed.emit(current_hp, max_hp)
 	if current_hp <= 0:
 		_destroy()
@@ -397,6 +503,7 @@ func heal(amount: int) -> void:
 	if current_hp >= max_hp:
 		return
 	current_hp = mini(current_hp + amount, max_hp)
+	_refresh_hp_bar()
 	hp_changed.emit(current_hp, max_hp)
 
 
@@ -426,6 +533,7 @@ func revive(ratio: float) -> void:
 	_is_destroyed = false
 	current_hp = maxi(roundi(float(max_hp) * clampf(ratio, 0.0, 1.0)), 1)
 	modulate = Color.WHITE
+	_refresh_hp_bar()
 	hp_changed.emit(current_hp, max_hp)
 
 
@@ -452,6 +560,8 @@ func _play_hit_feedback() -> void:
 
 func _destroy() -> void:
 	_is_destroyed = true
+	_end_fuel_boost()
+	_refresh_hp_bar()
 	campfire_destroyed.emit()
 	if not is_inside_tree():
 		return
@@ -467,3 +577,138 @@ func _destroy() -> void:
 
 func _announce_hp() -> void:
 	hp_changed.emit(current_hp, max_hp)
+
+
+# --- Полоска HP над костром -------------------------------------------------
+
+## Создаёт компактную оранжево-красную полоску HP прямо над костром
+## (рамка, тёмный фон и заливка). Видна только при HP ниже максимума.
+func _build_hp_bar() -> void:
+	if _hp_bar != null:
+		return
+	_hp_bar = Node2D.new()
+	_hp_bar.name = "HpBar"
+	_hp_bar.position = Vector2(0.0, HP_BAR_OFFSET_Y)
+	_hp_bar.z_index = 6
+	var origin: Vector2 = Vector2(-HP_BAR_WIDTH * 0.5, -HP_BAR_HEIGHT * 0.5)
+	var border: ColorRect = ColorRect.new()
+	border.name = "Border"
+	border.color = HP_BAR_BORDER_COLOR
+	border.position = origin - Vector2(1.0, 1.0)
+	border.size = Vector2(HP_BAR_WIDTH + 2.0, HP_BAR_HEIGHT + 2.0)
+	border.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hp_bar.add_child(border)
+	var background: ColorRect = ColorRect.new()
+	background.name = "Background"
+	background.color = HP_BAR_BG_COLOR
+	background.position = origin
+	background.size = Vector2(HP_BAR_WIDTH, HP_BAR_HEIGHT)
+	background.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hp_bar.add_child(background)
+	_hp_bar_fill = ColorRect.new()
+	_hp_bar_fill.name = "Fill"
+	_hp_bar_fill.color = HP_BAR_FULL_COLOR
+	_hp_bar_fill.position = origin
+	_hp_bar_fill.size = Vector2(HP_BAR_WIDTH, HP_BAR_HEIGHT)
+	_hp_bar_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hp_bar.add_child(_hp_bar_fill)
+	_hp_bar.visible = false
+	add_child(_hp_bar)
+	_refresh_hp_bar()
+
+
+## Пересчитывает ширину и цвет заливки по текущему HP (оранжевый -> красный).
+func _refresh_hp_bar() -> void:
+	if _hp_bar_fill == null:
+		return
+	var ratio: float = get_hp_ratio()
+	_hp_bar_fill.size = Vector2(HP_BAR_WIDTH * ratio, HP_BAR_HEIGHT)
+	_hp_bar_fill.color = HP_BAR_EMPTY_COLOR.lerp(HP_BAR_FULL_COLOR, ratio)
+	if _hp_bar != null:
+		_hp_bar.visible = current_hp < max_hp and not _is_destroyed
+
+
+# --- «Форсаж Костра» --------------------------------------------------------
+
+## Можно ли применить «Форсаж Костра»: костёр жив и на складе >= 15 дерева.
+func can_apply_fuel_boost() -> bool:
+	if _is_destroyed:
+		return false
+	return GameManager.wood >= FUEL_COST_WOOD
+
+
+## true, пока действует «Форсаж Костра» (расширенный свет + поджог зомби).
+func is_fuel_boost_active() -> bool:
+	return _fuel_boost_left > 0.0
+
+
+## «Форсаж Костра»: тратит 15 дерева, лечит костёр на +50 HP, на 6 сек
+## расширяет радиус света в 1.5 раза и поджигает ближайших зомби.
+## Возвращает true, если действие состоялось.
+func apply_fuel_boost() -> bool:
+	if not can_apply_fuel_boost():
+		return false
+	if not GameManager.spend_resources(FUEL_COST_WOOD, 0):
+		return false
+	heal(FUEL_HEAL_AMOUNT)
+	_start_fuel_boost()
+	return true
+
+
+func _start_fuel_boost() -> void:
+	_fuel_boost_left = FUEL_BOOST_DURATION
+	if _fuel_burn_timer != null and _fuel_burn_timer.is_stopped():
+		_fuel_burn_timer.start()
+	_apply_fuel_boost_visuals(true)
+	_burn_nearby_zombies()
+
+
+func _end_fuel_boost() -> void:
+	_fuel_boost_left = 0.0
+	if _fuel_burn_timer != null and not _fuel_burn_timer.is_stopped():
+		_fuel_burn_timer.stop()
+	_apply_fuel_boost_visuals(false)
+
+
+## Расширяет/возвращает радиус ореола света костра (×1.5 на время форсажа).
+func _apply_fuel_boost_visuals(active: bool) -> void:
+	if _halo != null and is_instance_valid(_halo):
+		_halo.texture_scale = HALO_TEXTURE_SCALE * (FUEL_LIGHT_MULTIPLIER if active else 1.0)
+
+
+func _setup_fuel_burn_timer() -> Timer:
+	var timer: Timer = get_node_or_null("FuelBurnTimer") as Timer
+	if timer == null:
+		timer = Timer.new()
+		timer.name = "FuelBurnTimer"
+		add_child(timer)
+	timer.wait_time = FUEL_BURN_TICK
+	timer.one_shot = false
+	timer.autostart = false
+	if not timer.timeout.is_connected(_on_fuel_burn_tick):
+		timer.timeout.connect(_on_fuel_burn_tick)
+	return timer
+
+
+func _on_fuel_burn_tick() -> void:
+	if _fuel_boost_left <= 0.0 or _is_destroyed:
+		_end_fuel_boost()
+		return
+	_burn_nearby_zombies()
+
+
+## Поджигает зомби в радиусе FUEL_BURN_RADIUS: каждый тик наносит FUEL_BURN_DAMAGE.
+func _burn_nearby_zombies() -> void:
+	if not is_inside_tree():
+		return
+	var radius_sq: float = FUEL_BURN_RADIUS * FUEL_BURN_RADIUS
+	for node in get_tree().get_nodes_in_group(ENEMIES_GROUP):
+		if not (node is Node2D):
+			continue
+		var enemy: Node2D = node as Node2D
+		if enemy.has_method("is_dead") and enemy.is_dead():
+			continue
+		if global_position.distance_squared_to(enemy.global_position) > radius_sq:
+			continue
+		if enemy.has_method("take_damage"):
+			enemy.take_damage(FUEL_BURN_DAMAGE)

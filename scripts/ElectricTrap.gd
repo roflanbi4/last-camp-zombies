@@ -40,6 +40,35 @@ const ZONE_RING_WIDTH: float = 1.5
 ## Число сегментов аппроксимации окружности.
 const ZONE_RING_SEGMENTS: int = 32
 
+## Постоянная голубая подсветка ловушки (PointLight2D, радиус ~45 px = 64 * 1.4 / 2).
+const TRAP_LIGHT_COLOR: Color = Color(0.3, 0.75, 1.0, 1.0)
+const TRAP_LIGHT_ENERGY: float = 0.75
+const TRAP_LIGHT_TEXTURE_SIZE: int = 64
+const TRAP_LIGHT_TEXTURE_SCALE: float = 1.4
+const TRAP_LIGHT_OFFSET: Vector2 = Vector2(0.0, -4.0)
+## Точки радиального градиента света [offset, alpha]: плавное затухание к краю.
+const TRAP_LIGHT_GRADIENT_STOPS: Array = [
+	[0.0, 1.0],
+	[0.35, 0.70],
+	[0.65, 0.32],
+	[0.85, 0.10],
+	[1.0, 0.0],
+]
+## Яркая вспышка света в момент разряда: пиковая энергия и время возврата.
+const ZAP_FLASH_ENERGY: float = 2.8
+## Мелкие искры в момент разряда: текстура, количество, время жизни и разлёт.
+const SPARK_TEXTURE_PATH: String = "res://assets/sprites/particle_spark.png"
+const ZAP_SPARK_AMOUNT: int = 10
+const ZAP_SPARK_LIFETIME: float = 0.35
+const ZAP_SPARK_SPEED_MIN: float = 30.0
+const ZAP_SPARK_SPEED_MAX: float = 80.0
+const ZAP_SPARK_GRAVITY: Vector2 = Vector2(0.0, 60.0)
+const ZAP_SPARK_SCALE_MIN: float = 1.0
+const ZAP_SPARK_SCALE_MAX: float = 2.2
+const ZAP_SPARK_COLOR: Color = Color(0.55, 0.85, 1.0, 1.0)
+## Слой отрисовки искр: поверх персонажей и ловушки.
+const ZAP_SPARK_Z_INDEX: int = 2
+
 ## Слой плоского наземного объекта: под персонажами (z = 0), но над землёй (z = -100).
 const FLAT_GROUND_Z_INDEX: int = -5
 ## Масштаб спрайта самой катушки: компактная ловушка под ногами героя.
@@ -56,6 +85,9 @@ var _chain_timer: Timer = null
 var _slow_timer: Timer = null
 var _lightning_tween: Tween = null
 var _flash_tween: Tween = null
+## Постоянная голубая подсветка ловушки (создаётся программно в _ready).
+var _trap_light: PointLight2D = null
+var _trap_light_tween: Tween = null
 
 @onready var _lightning: Line2D = get_node_or_null("Lightning") as Line2D
 
@@ -75,6 +107,7 @@ func _ready() -> void:
 	_chain_timer = _setup_timer("ChainTimer", CHAIN_INTERVAL, _on_chain_tick)
 	_slow_timer = _setup_timer("SlowTimer", SLOW_REFRESH_TIME, _on_slow_tick)
 	_build_range_visuals()
+	_build_trap_light()
 
 
 ## Уменьшает спрайт самой катушки (COIL_SPRITE_SCALE = 0.65), не меняя
@@ -188,6 +221,8 @@ func _gather_chain_targets() -> Array[Node2D]:
 ## от центра ловушки к врагу (исчезает через BOLT_FADE_TIME = 0.15 сек).
 func _show_lightning(targets: Array[Node2D]) -> void:
 	_flash()
+	_play_zap_light()
+	_spawn_zap_sparks(targets)
 	_spawn_bolt_lines(targets)
 	if _lightning == null or not is_inside_tree():
 		return
@@ -246,3 +281,90 @@ func _setup_timer(node_name: String, wait: float, handler: Callable) -> Timer:
 	if not timer.timeout.is_connected(handler):
 		timer.timeout.connect(handler)
 	return timer
+
+
+# --- Визуал: постоянная подсветка, вспышка разряда, искры --------------------
+
+## Создаёт постоянный голубой PointLight2D (радиус ~45 px, аддитивный режим).
+func _build_trap_light() -> void:
+	if _trap_light != null and is_instance_valid(_trap_light):
+		return
+	if has_node("TrapLight"):
+		_trap_light = get_node("TrapLight") as PointLight2D
+		if _trap_light != null:
+			return
+	_trap_light = PointLight2D.new()
+	_trap_light.name = "TrapLight"
+	_trap_light.texture = _make_radial_light_texture(TRAP_LIGHT_TEXTURE_SIZE, TRAP_LIGHT_GRADIENT_STOPS)
+	_trap_light.color = TRAP_LIGHT_COLOR
+	_trap_light.energy = TRAP_LIGHT_ENERGY
+	_trap_light.texture_scale = TRAP_LIGHT_TEXTURE_SCALE
+	_trap_light.blend_mode = Light2D.BLEND_MODE_ADD
+	_trap_light.position = TRAP_LIGHT_OFFSET
+	add_child(_trap_light)
+
+
+## Радиальная текстура света (белый градиент по точкам [offset, alpha], alpha = 0 на краю).
+func _make_radial_light_texture(size: int, stops: Array) -> GradientTexture2D:
+	var gradient: Gradient = Gradient.new()
+	gradient.set_color(0, Color(1.0, 1.0, 1.0, 1.0))
+	gradient.set_color(1, Color(1.0, 1.0, 1.0, 0.0))
+	for stop in stops:
+		var data: Array = stop as Array
+		var offset: float = float(data[0])
+		if offset <= 0.0 or offset >= 1.0:
+			continue
+		gradient.add_point(offset, Color(1.0, 1.0, 1.0, float(data[1])))
+	var texture: GradientTexture2D = GradientTexture2D.new()
+	texture.gradient = gradient
+	texture.width = size
+	texture.height = size
+	texture.fill = GradientTexture2D.FILL_RADIAL
+	texture.fill_from = Vector2(0.5, 0.5)
+	texture.fill_to = Vector2(1.0, 0.5)
+	return texture
+
+
+## Яркая вспышка голубого света в момент разряда: энергия подскакивает до
+## ZAP_FLASH_ENERGY и плавно гаснет обратно до TRAP_LIGHT_ENERGY.
+func _play_zap_light() -> void:
+	if _trap_light == null or not is_instance_valid(_trap_light) or not is_inside_tree():
+		return
+	if _trap_light_tween != null and _trap_light_tween.is_valid():
+		_trap_light_tween.kill()
+	_trap_light.energy = ZAP_FLASH_ENERGY
+	_trap_light_tween = create_tween()
+	_trap_light_tween.tween_property(_trap_light, "energy", TRAP_LIGHT_ENERGY, LIGHTNING_FADE_TIME)
+
+
+## Спавнит короткоживущие мелкие голубые искры в точке каждого поражённого
+## зомби (одноразовые CPUParticles2D, удаляются после затухания).
+func _spawn_zap_sparks(targets: Array[Node2D]) -> void:
+	if not is_inside_tree():
+		return
+	var spark_texture: Texture2D = load(SPARK_TEXTURE_PATH) as Texture2D
+	for target in targets:
+		if target == null or not is_instance_valid(target):
+			continue
+		var sparks: CPUParticles2D = CPUParticles2D.new()
+		sparks.name = "ZapSparks"
+		sparks.texture = spark_texture
+		sparks.amount = ZAP_SPARK_AMOUNT
+		sparks.lifetime = ZAP_SPARK_LIFETIME
+		sparks.one_shot = true
+		sparks.explosiveness = 0.95
+		sparks.direction = Vector2.UP
+		sparks.spread = 180.0
+		sparks.gravity = ZAP_SPARK_GRAVITY
+		sparks.initial_velocity_min = ZAP_SPARK_SPEED_MIN
+		sparks.initial_velocity_max = ZAP_SPARK_SPEED_MAX
+		sparks.scale_amount_min = ZAP_SPARK_SCALE_MIN
+		sparks.scale_amount_max = ZAP_SPARK_SCALE_MAX
+		sparks.color = ZAP_SPARK_COLOR
+		sparks.z_index = ZAP_SPARK_Z_INDEX
+		add_child(sparks)
+		sparks.global_position = target.global_position
+		sparks.emitting = true
+		var tween: Tween = sparks.create_tween()
+		tween.tween_interval(ZAP_SPARK_LIFETIME + 0.1)
+		tween.tween_callback(sparks.queue_free)

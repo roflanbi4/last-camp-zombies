@@ -140,6 +140,29 @@ const BOSS_WARNING_TEXT_COLOR: Color = Color(1.0, 0.92, 0.85)
 
 const MOVE_ACTIONS: Array[StringName] = [&"ui_left", &"ui_right", &"ui_up", &"ui_down"]
 
+## Виньетка низкого HP Костра: порог доли HP, скорость пульсации, прозрачность.
+const LOW_HP_VIGNETTE_THRESHOLD: float = 0.25
+const LOW_HP_VIGNETTE_PULSE_SPEED: float = 4.5
+const LOW_HP_VIGNETTE_MIN_ALPHA: float = 0.18
+const LOW_HP_VIGNETTE_MAX_ALPHA: float = 0.55
+const LOW_HP_VIGNETTE_COLOR: Color = Color(0.85, 0.05, 0.05, 1.0)
+const LOW_HP_VIGNETTE_TEXTURE_SIZE: int = 128
+## Подсказка «Форсаж Костра»: дистанция до костра, кнопка и её отступ снизу.
+const FUEL_HINT_RADIUS: float = 110.0
+const FUEL_BUTTON_TEXT: String = "[E] Подбросить дрова (15 Дер.)"
+const FUEL_BUTTON_SIZE: Vector2 = Vector2(260.0, 44.0)
+const FUEL_BUTTON_FONT_SIZE: int = 14
+const FUEL_BUTTON_BOTTOM_MARGIN: float = 96.0
+## Плашка «Волна зачищена!» по центру экрана.
+const WAVE_CLEARED_TEXT: String = "Волна зачищена!"
+const WAVE_CLEARED_FONT_SIZE: int = 34
+const WAVE_CLEARED_HOLD_TIME: float = 1.1
+const WAVE_CLEARED_FADE_IN: float = 0.1
+const WAVE_CLEARED_FADE_OUT: float = 0.3
+const WAVE_CLEARED_BG_COLOR: Color = Color(0.10, 0.26, 0.12, 0.92)
+const WAVE_CLEARED_BORDER_COLOR: Color = Color(0.45, 1.0, 0.55, 1.0)
+const WAVE_CLEARED_TEXT_COLOR: Color = Color(0.92, 1.0, 0.85)
+
 ## Надпись «Возрождение через: X.Xс» по центру экрана во время смерти игрока.
 const RESPAWN_FONT_SIZE: int = 44
 const RESPAWN_TEXT_COLOR: Color = Color(1.0, 0.35, 0.3)
@@ -202,19 +225,34 @@ var _tutorial_end_screen: Vector2 = Vector2.ZERO
 var _boss_banner: PanelContainer = null
 var _boss_banner_tween: Tween = null
 var _wave_spawner_bound: bool = false
+## Виньетка низкого HP Костра (< 25%): слой, фаза пульсации, доля HP и флаг разрушения.
+var _vignette: TextureRect = null
+var _vignette_time: float = 0.0
+var _campfire_hp_ratio: float = 1.0
+var _campfire_destroyed: bool = false
+## Подсказка «Форсаж Костра» и привязанный Костёр.
+var _fuel_button: Button = null
+var _bound_campfire: Campfire = null
+## Плашка «Волна зачищена!» по центру экрана.
+var _wave_cleared_banner: PanelContainer = null
+var _wave_cleared_tween: Tween = null
 
 
 func _ready() -> void:
 	# HUD работает и во время паузы, чтобы корректно отпускать джойстик.
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	layer = 10
+	# Виньетка строится первой — она рисуется позади остальных элементов HUD.
+	_build_low_hp_vignette()
 	_build_top_bar()
 	_build_joystick()
 	_build_action_buttons()
+	_build_fuel_button()
 	_build_respawn_label()
 	_build_tutorial_layer()
 	_build_offscreen_indicator_layer()
 	_build_boss_banner()
+	_build_wave_cleared_banner()
 
 	GameManager.resources_changed.connect(_on_resources_changed)
 	GameManager.gears_changed.connect(_on_gears_changed)
@@ -222,6 +260,7 @@ func _ready() -> void:
 	DayNightManager.day_started.connect(_on_phase_started)
 	DayNightManager.dusk_started.connect(_on_phase_started)
 	DayNightManager.night_started.connect(_on_phase_started)
+	DayNightManager.wave_cleared.connect(_on_wave_cleared)
 	if not YandexSDK.ad_finished.is_connected(_on_ad_finished):
 		YandexSDK.ad_finished.connect(_on_ad_finished)
 
@@ -245,6 +284,8 @@ func _process(delta: float) -> void:
 		return
 	_try_bind_campfire()
 	_refresh_grenade_button()
+	_refresh_fuel_button()
+	_refresh_low_hp_vignette(delta)
 	_refresh_offscreen_indicators()
 	_refresh_tutorial(delta)
 
@@ -615,6 +656,142 @@ func _build_boss_banner() -> void:
 	_boss_banner.visible = false
 	_boss_banner.modulate.a = 0.0
 	add_child(_boss_banner)
+
+
+## Виньетка низкого HP Костра: полноэкранный TextureRect с радиальным градиентом
+## (прозрачный центр -> красные края). Видимость и пульсация — в _refresh_low_hp_vignette.
+func _build_low_hp_vignette() -> void:
+	if _vignette != null:
+		return
+	var gradient: Gradient = Gradient.new()
+	var edge_color: Color = Color(LOW_HP_VIGNETTE_COLOR.r, LOW_HP_VIGNETTE_COLOR.g, LOW_HP_VIGNETTE_COLOR.b, 1.0)
+	gradient.set_color(0, Color(edge_color.r, edge_color.g, edge_color.b, 0.0))
+	gradient.set_color(1, edge_color)
+	gradient.add_point(0.55, Color(edge_color.r, edge_color.g, edge_color.b, 0.0))
+	gradient.add_point(0.80, Color(edge_color.r, edge_color.g, edge_color.b, 0.55))
+	var texture: GradientTexture2D = GradientTexture2D.new()
+	texture.gradient = gradient
+	texture.width = LOW_HP_VIGNETTE_TEXTURE_SIZE
+	texture.height = LOW_HP_VIGNETTE_TEXTURE_SIZE
+	texture.fill = GradientTexture2D.FILL_RADIAL
+	texture.fill_from = Vector2(0.5, 0.5)
+	texture.fill_to = Vector2(1.0, 0.5)
+	_vignette = TextureRect.new()
+	_vignette.name = "LowHpVignette"
+	_vignette.texture = texture
+	_vignette.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_vignette.stretch_mode = TextureRect.STRETCH_SCALE
+	_vignette.anchor_left = 0.0
+	_vignette.anchor_top = 0.0
+	_vignette.anchor_right = 1.0
+	_vignette.anchor_bottom = 1.0
+	_vignette.offset_left = 0.0
+	_vignette.offset_top = 0.0
+	_vignette.offset_right = 0.0
+	_vignette.offset_bottom = 0.0
+	_vignette.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_vignette.modulate.a = 0.0
+	_vignette.visible = false
+	add_child(_vignette)
+
+
+## Мягкая пульсирующая красная виньетка, когда HP Костра ниже 25%.
+func _refresh_low_hp_vignette(delta: float) -> void:
+	if _vignette == null:
+		return
+	var should_show: bool = _campfire_hp_ratio < LOW_HP_VIGNETTE_THRESHOLD and not _campfire_destroyed
+	if not should_show:
+		_vignette.visible = false
+		_vignette.modulate.a = 0.0
+		_vignette_time = 0.0
+		return
+	_vignette.visible = true
+	_vignette_time += delta
+	var pulse: float = 0.5 + 0.5 * sin(_vignette_time * LOW_HP_VIGNETTE_PULSE_SPEED)
+	_vignette.modulate.a = lerpf(LOW_HP_VIGNETTE_MIN_ALPHA, LOW_HP_VIGNETTE_MAX_ALPHA, pulse)
+
+
+## Кнопка-подсказка «[E] Подбросить дрова (15 Дер.)» внизу по центру (скрыта по умолчанию).
+func _build_fuel_button() -> void:
+	if _fuel_button != null:
+		return
+	_fuel_button = _make_button(FUEL_BUTTON_TEXT)
+	_fuel_button.name = "FuelBoostButton"
+	_fuel_button.anchor_left = 0.5
+	_fuel_button.anchor_right = 0.5
+	_fuel_button.anchor_top = 1.0
+	_fuel_button.anchor_bottom = 1.0
+	_fuel_button.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_fuel_button.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_fuel_button.offset_left = -FUEL_BUTTON_SIZE.x * 0.5
+	_fuel_button.offset_right = FUEL_BUTTON_SIZE.x * 0.5
+	_fuel_button.offset_top = -(FUEL_BUTTON_BOTTOM_MARGIN + FUEL_BUTTON_SIZE.y)
+	_fuel_button.offset_bottom = -FUEL_BUTTON_BOTTOM_MARGIN
+	_fuel_button.custom_minimum_size = FUEL_BUTTON_SIZE
+	_fuel_button.add_theme_font_size_override("font_size", FUEL_BUTTON_FONT_SIZE)
+	_apply_hud_button_style(_fuel_button, 12.0, 6.0)
+	_fuel_button.pressed.connect(_on_fuel_pressed)
+	_fuel_button.visible = false
+	add_child(_fuel_button)
+
+
+## Показывает/прячет подсказку форсажа: ночь, игрок рядом с Костром, есть >= 15 дерева.
+func _refresh_fuel_button() -> void:
+	if _fuel_button == null:
+		return
+	_fuel_button.visible = _can_show_fuel_hint()
+
+
+func _can_show_fuel_hint() -> bool:
+	if DayNightManager.get_phase_name() != DayNightManager.PHASE_NIGHT_NAME:
+		return false
+	if GameManager.wood < Campfire.FUEL_COST_WOOD:
+		return false
+	var fire: Campfire = _resolve_campfire()
+	if fire == null or fire.is_destroyed():
+		return false
+	var player: Player = _resolve_player()
+	if player == null or player.is_dead:
+		return false
+	return player.global_position.distance_to(fire.global_position) <= FUEL_HINT_RADIUS
+
+
+func _resolve_campfire() -> Campfire:
+	if _bound_campfire != null and is_instance_valid(_bound_campfire):
+		return _bound_campfire
+	if not is_inside_tree():
+		return null
+	return get_tree().get_first_node_in_group(CAMPFIRE_GROUP) as Campfire
+
+
+func _resolve_player() -> Player:
+	if _bound_player != null and is_instance_valid(_bound_player):
+		return _bound_player
+	if not is_inside_tree():
+		return null
+	return get_tree().get_first_node_in_group(PLAYER_GROUP) as Player
+
+
+## Клавиша E (или клик по подсказке): «Форсаж Костра».
+func _on_fuel_pressed() -> void:
+	var fire: Campfire = _resolve_campfire()
+	if fire != null:
+		fire.apply_fuel_boost()
+	_refresh_fuel_button()
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not (event is InputEventKey):
+		return
+	var key_event: InputEventKey = event as InputEventKey
+	if not key_event.pressed or key_event.echo:
+		return
+	if key_event.keycode != KEY_E and key_event.physical_keycode != KEY_E:
+		return
+	if not _can_show_fuel_hint():
+		return
+	_on_fuel_pressed()
+	get_viewport().set_input_as_handled()
 
 
 ## Каждый кадр ищет активные LootCrate / RescuableSurvivor и для тех, что вне
@@ -1013,6 +1190,7 @@ func _try_bind_campfire() -> void:
 	if fire == null:
 		return
 	_campfire_bound = true
+	_bound_campfire = fire
 	if not fire.hp_changed.is_connected(_on_campfire_hp_changed):
 		fire.hp_changed.connect(_on_campfire_hp_changed)
 	if not fire.campfire_destroyed.is_connected(_on_campfire_destroyed):
@@ -1030,6 +1208,68 @@ func _try_bind_wave_spawner() -> void:
 	_wave_spawner_bound = true
 	if not spawner.boss_spawned.is_connected(_on_boss_spawned):
 		spawner.boss_spawned.connect(_on_boss_spawned)
+
+
+## Плашка «Волна зачищена!» по центру экрана (чуть выше центра, скрыта по умолчанию).
+func _build_wave_cleared_banner() -> void:
+	if _wave_cleared_banner != null:
+		return
+	_wave_cleared_banner = PanelContainer.new()
+	_wave_cleared_banner.name = "WaveClearedBanner"
+	_wave_cleared_banner.anchor_left = 0.5
+	_wave_cleared_banner.anchor_top = 0.5
+	_wave_cleared_banner.anchor_right = 0.5
+	_wave_cleared_banner.anchor_bottom = 0.5
+	_wave_cleared_banner.offset_left = 0.0
+	_wave_cleared_banner.offset_right = 0.0
+	_wave_cleared_banner.offset_top = -96.0
+	_wave_cleared_banner.offset_bottom = -96.0
+	_wave_cleared_banner.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_wave_cleared_banner.grow_vertical = Control.GROW_DIRECTION_BOTH
+	_wave_cleared_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var style: StyleBoxFlat = StyleBoxFlat.new()
+	style.bg_color = WAVE_CLEARED_BG_COLOR
+	style.border_color = WAVE_CLEARED_BORDER_COLOR
+	style.set_border_width_all(2)
+	style.set_corner_radius_all(10)
+	style.content_margin_left = 22.0
+	style.content_margin_right = 22.0
+	style.content_margin_top = 10.0
+	style.content_margin_bottom = 10.0
+	_wave_cleared_banner.add_theme_stylebox_override("panel", style)
+	var label: Label = Label.new()
+	label.name = "Label"
+	label.text = WAVE_CLEARED_TEXT
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	label.add_theme_font_size_override("font_size", WAVE_CLEARED_FONT_SIZE)
+	label.add_theme_color_override("font_color", WAVE_CLEARED_TEXT_COLOR)
+	label.add_theme_color_override("font_outline_color", Color(0.0, 0.0, 0.0, 0.95))
+	label.add_theme_constant_override("outline_size", 5)
+	_wave_cleared_banner.add_child(label)
+	_wave_cleared_banner.visible = false
+	_wave_cleared_banner.modulate.a = 0.0
+	add_child(_wave_cleared_banner)
+
+
+## Волна зачищена: показываем плашку «Волна зачищена!» (всплывает и гаснет).
+func _on_wave_cleared(_wave: int) -> void:
+	if _wave_cleared_banner == null:
+		return
+	if _wave_cleared_tween != null and _wave_cleared_tween.is_valid():
+		_wave_cleared_tween.kill()
+	_wave_cleared_banner.visible = true
+	_wave_cleared_banner.modulate.a = 0.0
+	_wave_cleared_tween = create_tween()
+	_wave_cleared_tween.tween_property(_wave_cleared_banner, "modulate:a", 1.0, WAVE_CLEARED_FADE_IN)
+	_wave_cleared_tween.tween_interval(WAVE_CLEARED_HOLD_TIME)
+	_wave_cleared_tween.tween_property(_wave_cleared_banner, "modulate:a", 0.0, WAVE_CLEARED_FADE_OUT)
+	_wave_cleared_tween.tween_callback(_hide_wave_cleared_banner)
+
+
+func _hide_wave_cleared_banner() -> void:
+	if _wave_cleared_banner != null:
+		_wave_cleared_banner.visible = false
 
 
 ## Босс-громила появился: показываем красную плашку по центру на 3 секунды.
@@ -1132,10 +1372,14 @@ func _phase_color(phase: String) -> Color:
 func _on_campfire_hp_changed(current_hp: int, max_hp: int) -> void:
 	_hp_bar.max_value = float(maxi(max_hp, 1))
 	_hp_bar.value = float(current_hp)
+	_campfire_hp_ratio = clampf(float(current_hp) / float(maxi(max_hp, 1)), 0.0, 1.0)
+	_campfire_destroyed = false
 
 
 func _on_campfire_destroyed() -> void:
 	_hp_bar.value = 0.0
+	_campfire_hp_ratio = 0.0
+	_campfire_destroyed = true
 
 
 func _on_grenade_pressed() -> void:

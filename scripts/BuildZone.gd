@@ -466,6 +466,8 @@ func _apply_building_upgrade() -> void:
 	if _built_instance is Turret:
 		var turret: Turret = _built_instance as Turret
 		turret.damage = maxi(roundi(float(turret.damage) * (1.0 + TURRET_DAMAGE_UPGRADE)), 1)
+		# Уровень турели: с 3-го уровня включается эволюция (двойной залп / широкий конус).
+		turret.level = _building_level
 		return
 	if _built_instance is Barricade:
 		var wall: Barricade = _built_instance as Barricade
