@@ -31,6 +31,33 @@ const META_SAVE_KEY: String = "meta_upgrades"
 const BEST_WAVE_SAVE_KEY: String = "best_wave"
 ## Максимальная пережитая волна за всё время (рекорд для главного меню).
 var best_wave: int = 0
+
+## --- Мини-цели (достижения) --------------------------------------------------
+## Ключ сохранения статуса выполнения достижений.
+const ACHIEVEMENTS_SAVE_KEY: String = "achievements"
+const ACH_WAVE_SURVIVOR: String = "survive_5_nights"
+const ACH_TURRET_BUILDER: String = "build_4_turrets"
+const ACH_ZOMBIE_SLAYER: String = "kill_100_zombies"
+## Описание 3 целей: id, подпись, цель за забег и награда в шестерёнках.
+const ACHIEVEMENTS_INFO: Array = [
+	{"id": ACH_WAVE_SURVIVOR, "title": "Пережить 5 ночей", "target": 5, "reward": 30},
+	{"id": ACH_TURRET_BUILDER, "title": "Построить 4 турели за забег", "target": 4, "reward": 25},
+	{"id": ACH_ZOMBIE_SLAYER, "title": "Убить 100 зомби за забег", "target": 100, "reward": 40},
+]
+## Статус выполнения достижений (сохраняется между забегами).
+var achievements: Dictionary = {
+	ACH_WAVE_SURVIVOR: false,
+	ACH_TURRET_BUILDER: false,
+	ACH_ZOMBIE_SLAYER: false,
+}
+## Прогресс текущего забега: пережитые волны, построенные турели, убитые зомби.
+var run_waves_survived: int = 0
+var run_turrets_built: int = 0
+var run_zombies_killed: int = 0
+## Сигнал об изменении статуса достижений (для главного меню).
+signal achievements_changed(achievements: Dictionary)
+## Флаг: после reload_current_scene сразу начать новый забег (кнопка «Перезапустить»).
+var auto_start_run: bool = false
 const META_UPGRADE_IDS: Array[String] = [
 	"start_wood_lvl",
 	"campfire_hp_lvl",
@@ -163,12 +190,13 @@ func buy_meta_upgrade(upgrade_id: String) -> bool:
 	return true
 
 
-## Сохраняет шестерёнки, мета-прокачку и рекорд волн через YandexSDK.
+## Сохраняет шестерёнки, мета-прокачку, рекорд волн и достижения через YandexSDK.
 func save_progress() -> void:
 	YandexSDK.save_data({
 		"gears": gears,
 		META_SAVE_KEY: meta_upgrades.duplicate(true),
 		BEST_WAVE_SAVE_KEY: best_wave,
+		ACHIEVEMENTS_SAVE_KEY: achievements.duplicate(true),
 	})
 
 
@@ -197,8 +225,14 @@ func _on_progress_loaded(data: Dictionary) -> void:
 	if saved is Dictionary:
 		for key in META_UPGRADE_IDS:
 			meta_upgrades[key] = int((saved as Dictionary).get(key, 0))
+	var saved_achievements: Variant = data.get(ACHIEVEMENTS_SAVE_KEY, {})
+	if saved_achievements is Dictionary:
+		for info in ACHIEVEMENTS_INFO:
+			var ach_id: String = str((info as Dictionary)["id"])
+			achievements[ach_id] = bool((saved_achievements as Dictionary).get(ach_id, false))
 	gears_changed.emit(gears)
 	meta_upgrades_changed.emit(meta_upgrades)
+	achievements_changed.emit(achievements)
 
 
 ## Значение модификатора по ключу (или default_value, если ключа нет).
@@ -278,6 +312,86 @@ func has_resources(wood_cost: int, scrap_cost: int) -> bool:
 func _ready() -> void:
 	# YandexSDK должен стоять в автолоадах раньше GameManager (см. инструкцию).
 	load_progress()
+	# DayNightManager — следующий автолоад, подключаемся к нему отложенно.
+	call_deferred("_bind_daynight_signals")
+
+
+## Подписка на сигнал зачистки волны (пережитые ночи для мини-целей).
+func _bind_daynight_signals() -> void:
+	if not is_inside_tree():
+		return
+	if not DayNightManager.wave_cleared.is_connected(_on_wave_cleared):
+		DayNightManager.wave_cleared.connect(_on_wave_cleared)
+
+
+func _on_wave_cleared(_wave: int) -> void:
+	record_wave_survived()
+
+
+## Забег пережил ещё одну ночь (волна зачищена).
+func record_wave_survived() -> void:
+	run_waves_survived += 1
+	_check_achievements()
+
+
+## Забег построил/улучшил турель.
+func record_turret_built() -> void:
+	run_turrets_built += 1
+	_check_achievements()
+
+
+## Забег убил зомби.
+func record_zombie_kill() -> void:
+	run_zombies_killed += 1
+	_check_achievements()
+
+
+## Прогресс достижения в текущем забеге.
+func get_achievement_progress(achievement_id: String) -> int:
+	match achievement_id:
+		ACH_WAVE_SURVIVOR:
+			return run_waves_survived
+		ACH_TURRET_BUILDER:
+			return run_turrets_built
+		ACH_ZOMBIE_SLAYER:
+			return run_zombies_killed
+		_:
+			return 0
+
+
+## Выполнено ли достижение (статус сохраняется между забегами).
+func is_achievement_completed(achievement_id: String) -> bool:
+	return bool(achievements.get(achievement_id, false))
+
+
+## Проверяет все 3 цели: при достижении цели один раз выдаёт награду в шестерёнках,
+## помечает выполнение и сохраняет прогресс.
+func _check_achievements() -> void:
+	var changed: bool = false
+	for info in ACHIEVEMENTS_INFO:
+		var data: Dictionary = info as Dictionary
+		var ach_id: String = str(data["id"])
+		if bool(achievements.get(ach_id, false)):
+			continue
+		var target: int = int(data["target"])
+		if get_achievement_progress(ach_id) < target:
+			continue
+		achievements[ach_id] = true
+		var reward: int = int(data["reward"])
+		gears += reward
+		gears_changed.emit(gears)
+		changed = true
+	if changed:
+		achievements_changed.emit(achievements)
+		save_progress()
+
+
+## Сбрасывает флаг авто-старта и возвращает его значение (кнопка «Перезапустить»).
+func consume_auto_start() -> bool:
+	if not auto_start_run:
+		return false
+	auto_start_run = false
+	return true
 
 
 ## Старт нового забега: обнуляет wood/scrap и применяет мета-бонусы (через reset_run_modifiers).
@@ -285,8 +399,12 @@ func start_new_run() -> void:
 	wood = 0
 	scrap = 0
 	run_gears = 0
+	run_waves_survived = 0
+	run_turrets_built = 0
+	run_zombies_killed = 0
 	reset_run_modifiers()
 	resources_changed.emit(wood, scrap)
+	achievements_changed.emit(achievements)
 
 
 ## Полный сброс прогресса (новая игра / загрузка сейва).

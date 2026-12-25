@@ -36,6 +36,8 @@ const NIGHT_MODIFIER_BLOOD_MOON: String = "blood_moon"
 const NIGHT_MODIFIER_ACID_RAIN: String = "acid_rain"
 ## Номер волны, с которой начинают выпадать ночные модификаторы.
 const NIGHT_MODIFIER_MIN_WAVE: int = 3
+## Шанс появления ночного модификатора за ночь (с 3-й волны): 45%.
+const NIGHT_MODIFIER_CHANCE: float = 0.45
 ## Все возможные ночные модификаторы (из них случайно выбирается один на ночь).
 const NIGHT_MODIFIER_IDS: Array[String] = [
 	NIGHT_MODIFIER_FOG,
@@ -255,8 +257,9 @@ func _enter_phase(phase: Phase) -> void:
 
 
 ## Случайно выбирает ночной модификатор для текущей волны (с 3-й ночи).
+## Модификатор выпадает не каждую ночь, а с шансом 45% — как неожиданный сюрприз.
 func _roll_night_modifier() -> void:
-	if current_wave < NIGHT_MODIFIER_MIN_WAVE:
+	if current_wave < NIGHT_MODIFIER_MIN_WAVE or randf() >= NIGHT_MODIFIER_CHANCE:
 		active_night_modifier = NIGHT_MODIFIER_NONE
 		return
 	active_night_modifier = NIGHT_MODIFIER_IDS.pick_random()

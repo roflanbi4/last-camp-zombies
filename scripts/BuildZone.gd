@@ -366,6 +366,8 @@ func _complete() -> void:
 		# Первое возведение здания.
 		_built_instance = _spawn_building()
 		_register_build()
+		if _built_instance is Turret:
+			GameManager.record_turret_built()
 		if is_one_time:
 			# Зона не исчезает: переходим в режим улучшения этого здания.
 			_building_level = 1
@@ -380,6 +382,9 @@ func _complete() -> void:
 	# Режим улучшения: повышаем уровень построенного здания и применяем бонус.
 	_building_level += 1
 	_apply_building_upgrade()
+	# Каждый завершённый уровень турели (постройка/улучшение) идёт в мини-цель.
+	if _built_instance is Turret:
+		GameManager.record_turret_built()
 	_enter_upgrade_mode()
 
 

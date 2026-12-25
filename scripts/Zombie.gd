@@ -630,6 +630,8 @@ func _die() -> void:
 		return
 	_is_dead = true
 	_attack_target = null
+	# Учёт убийств за забег для мини-цели «Убить 100 зомби».
+	GameManager.record_zombie_kill()
 	if _attack_timer != null:
 		_attack_timer.stop()
 	# Снимаем коллизию и физику: труп не мешает и не считается целью.

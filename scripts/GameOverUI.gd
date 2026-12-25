@@ -38,11 +38,19 @@ const BUTTON_DISABLED_BG_COLOR: Color = Color(0.12, 0.12, 0.14, 0.85)
 const BUTTON_DISABLED_BORDER_COLOR: Color = Color(0.24, 0.25, 0.29, 0.9)
 const BUTTON_DISABLED_TEXT_COLOR: Color = Color(0.45, 0.46, 0.50)
 const PLAY_TEXT_COLOR: Color = Color(0.10, 0.08, 0.05)
+## Кнопка удвоения шестерёнок за рекламу (видна, если за забег > 5 шестерёнок).
+const DOUBLE_GEARS_MIN: int = 5
+const DOUBLE_GEARS_BUTTON_TEXT: String = "▶ Забрать ×2 шестерёнок (Реклама)"
+const DOUBLE_GEARS_BUTTON_FONT_SIZE: int = 18
 
 var _survived_label: Label = null
 var _gears_label: Label = null
 var _revive_button: Button = null
+var _double_button: Button = null
 var _revive_used: bool = false
+var _double_used: bool = false
+var _revive_pending: bool = false
+var _double_pending: bool = false
 var _shown: bool = false
 
 
@@ -52,6 +60,8 @@ func _ready() -> void:
 	layer = 30
 	visible = false
 	_build_ui()
+	if not YandexSDK.ad_finished.is_connected(_on_ad_finished):
+		YandexSDK.ad_finished.connect(_on_ad_finished)
 	_bind_campfire.call_deferred()
 
 
@@ -125,6 +135,13 @@ func _build_ui() -> void:
 	_apply_accent_button_style(_revive_button)
 	_revive_button.pressed.connect(_on_revive_pressed)
 	content.add_child(_revive_button)
+
+	_double_button = _make_button(DOUBLE_GEARS_BUTTON_TEXT)
+	_double_button.add_theme_font_size_override("font_size", DOUBLE_GEARS_BUTTON_FONT_SIZE)
+	_apply_accent_button_style(_double_button)
+	_double_button.pressed.connect(_on_double_pressed)
+	_double_button.visible = false
+	content.add_child(_double_button)
 
 	var menu_button: Button = _make_button("В главное меню")
 	_apply_secondary_button_style(menu_button)
@@ -222,19 +239,24 @@ func _refresh_stats() -> void:
 	var survived: int = maxi(DayNightManager.current_wave - 1, 0)
 	_survived_label.text = "Пережито ночей: %d" % survived
 	_gears_label.text = "Шестерёнок за забег: %d" % GameManager.run_gears
-	_revive_button.disabled = _revive_used
+	_revive_button.disabled = _revive_used or _revive_pending
 	_revive_button.text = "Второй шанс использован" if _revive_used else "Второй шанс (Реклама)"
+	var can_double: bool = GameManager.run_gears > DOUBLE_GEARS_MIN and not _double_used
+	_double_button.visible = can_double
+	_double_button.disabled = _double_pending
 
 
 func _on_revive_pressed() -> void:
-	if _revive_used:
+	if _revive_used or _revive_pending or YandexSDK.is_ad_running():
 		return
+	_revive_pending = true
 	_revive_button.disabled = true
 	YandexSDK.show_rewarded_ad(_revive_after_ad)
 
 
 ## Вызывается SDK после полного просмотра рекламы (пауза дерева снимается в YandexSDK._end_ad).
 func _revive_after_ad() -> void:
+	_revive_pending = false
 	_revive_used = true
 	var fire: Campfire = get_tree().get_first_node_in_group(CAMPFIRE_GROUP) as Campfire
 	if fire != null:
@@ -244,6 +266,48 @@ func _revive_after_ad() -> void:
 	visible = false
 	get_tree().paused = false
 	YandexSDK.gameplay_start()
+
+
+## «Забрать ×2 шестерёнок»: показываем рекламу за вознаграждение.
+func _on_double_pressed() -> void:
+	if _double_used or _double_pending or YandexSDK.is_ad_running():
+		return
+	_double_pending = true
+	_double_button.disabled = true
+	YandexSDK.show_rewarded_ad(_double_after_ad)
+
+
+## Реклама досмотрена: удваиваем заработанные за забег шестерёнки и сохраняем прогресс.
+func _double_after_ad() -> void:
+	_double_pending = false
+	if _double_used:
+		return
+	_double_used = true
+	var bonus: int = GameManager.run_gears
+	if bonus > 0:
+		GameManager.add_resource(GameManager.RES_GEARS, bonus)
+		GameManager.save_progress()
+	_refresh_stats()
+
+
+## Реклама завершилась (успешно или нет): экран поражения остаётся на паузе,
+## а при неудаче кнопки снова становятся доступны.
+func _on_ad_finished(rewarded: bool) -> void:
+	if not is_node_ready():
+		return
+	if visible:
+		get_tree().paused = true
+	if rewarded:
+		return
+	var needs_refresh: bool = false
+	if _double_pending:
+		_double_pending = false
+		needs_refresh = true
+	if _revive_pending:
+		_revive_pending = false
+		needs_refresh = true
+	if needs_refresh and visible:
+		_refresh_stats()
 
 
 ## Уничтожает всех зомби в радиусе NUKE_RADIUS от центра через take_damage (остаток HP).

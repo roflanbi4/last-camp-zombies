@@ -163,6 +163,8 @@ var current_hp: int = 0
 
 ## Сигнал об изменении HP (для полосы здоровья костра в HUD).
 signal hp_changed(current_hp: int, max_hp: int)
+## Сигнал о получении урона (для плавной вспышки красной рамки в HUD).
+signal damaged(amount: int)
 ## Сигнал о полном разрушении костра (Game Over).
 signal campfire_destroyed
 
@@ -513,6 +515,7 @@ func take_damage(amount: int) -> void:
 	_play_hit_feedback()
 	_refresh_hp_bar()
 	hp_changed.emit(current_hp, max_hp)
+	damaged.emit(amount)
 	_try_trigger_shockwave()
 	if current_hp <= 0:
 		_destroy()

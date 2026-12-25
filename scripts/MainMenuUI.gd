@@ -48,8 +48,15 @@ const UPGRADE_INFO: Array = [
 ## Сигнал нажатия «ИГРАТЬ» (на случай, если нужна внешняя логика).
 signal play_pressed
 
+## Стиль компактного блока мини-целей под строкой рекорда.
+const ACHIEVEMENTS_PANEL_BG_COLOR: Color = Color(0.09, 0.10, 0.13, 0.98)
+const ACHIEVEMENTS_PADDING: float = 10.0
+const ACHIEVEMENTS_FONT_SIZE: int = 14
+const ACHIEVEMENTS_DONE_COLOR: Color = Color(0.55, 1.0, 0.60)
+
 var _gears_label: Label = null
 var _best_wave_label: Label = null
+var _achievement_labels: Dictionary = {}
 var _upgrade_buttons: Dictionary = {}
 var _root: Control = null
 
@@ -61,7 +68,12 @@ func _ready() -> void:
 	_build_ui()
 	GameManager.gears_changed.connect(_on_gears_changed)
 	GameManager.meta_upgrades_changed.connect(_on_meta_changed)
+	GameManager.achievements_changed.connect(_on_achievements_changed)
 	_refresh_all()
+	# Авто-старт нового забега (кнопка «Перезапустить» в окне паузы).
+	if GameManager.consume_auto_start():
+		_on_play_pressed()
+		return
 	get_tree().paused = true
 	# Главное меню построено и показано — сообщаем Яндексу, что игра загрузилась.
 	YandexSDK.game_ready()
@@ -126,6 +138,8 @@ func _build_ui() -> void:
 	_best_wave_label.add_theme_color_override("font_color", RECORD_COLOR)
 	column.add_child(_best_wave_label)
 
+	column.add_child(_build_achievements_block())
+
 	var panel: PanelContainer = PanelContainer.new()
 	panel.add_theme_stylebox_override("panel", _make_panel_style())
 	column.add_child(panel)
@@ -161,6 +175,62 @@ func _build_ui() -> void:
 	_apply_accent_button_style(play_button)
 	play_button.pressed.connect(_on_play_pressed)
 	column.add_child(play_button)
+
+
+## Компактный блок из 3 мини-целей (достижений) под строкой рекорда.
+func _build_achievements_block() -> PanelContainer:
+	var panel: PanelContainer = PanelContainer.new()
+	panel.name = "AchievementsPanel"
+	panel.add_theme_stylebox_override("panel", _make_achievements_style())
+	var box: VBoxContainer = VBoxContainer.new()
+	box.add_theme_constant_override("separation", 4)
+	panel.add_child(box)
+	var header: Label = Label.new()
+	header.text = "Цели"
+	header.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	header.add_theme_font_size_override("font_size", ACHIEVEMENTS_FONT_SIZE + 2)
+	header.add_theme_color_override("font_color", TITLE_COLOR)
+	box.add_child(header)
+	for info in GameManager.ACHIEVEMENTS_INFO:
+		var data: Dictionary = info as Dictionary
+		var ach_id: String = str(data["id"])
+		var label: Label = Label.new()
+		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		label.add_theme_font_size_override("font_size", ACHIEVEMENTS_FONT_SIZE)
+		label.add_theme_color_override("font_color", RECORD_COLOR)
+		box.add_child(label)
+		_achievement_labels[ach_id] = label
+	return panel
+
+
+func _make_achievements_style() -> StyleBoxFlat:
+	var style: StyleBoxFlat = StyleBoxFlat.new()
+	style.bg_color = ACHIEVEMENTS_PANEL_BG_COLOR
+	style.border_color = PANEL_BORDER_COLOR
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(10)
+	style.set_content_margin_all(ACHIEVEMENTS_PADDING)
+	return style
+
+
+## Обновляет текст 3 целей: прогресс текущего забега или отметка выполнения.
+func _refresh_achievements() -> void:
+	for info in GameManager.ACHIEVEMENTS_INFO:
+		var data: Dictionary = info as Dictionary
+		var ach_id: String = str(data["id"])
+		var label: Label = _achievement_labels.get(ach_id) as Label
+		if label == null:
+			continue
+		var title: String = str(data["title"])
+		var reward: int = int(data["reward"])
+		if GameManager.is_achievement_completed(ach_id):
+			label.text = "✓ %s · +%d ⚙" % [title, reward]
+			label.add_theme_color_override("font_color", ACHIEVEMENTS_DONE_COLOR)
+		else:
+			var target: int = int(data["target"])
+			var progress: int = mini(GameManager.get_achievement_progress(ach_id), target)
+			label.text = "▢ %s (%d/%d) · +%d ⚙" % [title, progress, target, reward]
+			label.add_theme_color_override("font_color", RECORD_COLOR)
 
 
 # --- Оформление (StyleBoxFlat) ----------------------------------------------
@@ -235,6 +305,7 @@ func _refresh_all() -> void:
 		var button: Button = _upgrade_buttons[upgrade_id] as Button
 		button.text = "%s  •  ур. %d  •  %d⚙" % [info[1], lvl, cost]
 		button.disabled = GameManager.gears < cost
+	_refresh_achievements()
 
 
 func _on_gears_changed(_gears: int) -> void:
@@ -242,6 +313,10 @@ func _on_gears_changed(_gears: int) -> void:
 
 
 func _on_meta_changed(_upgrades: Dictionary) -> void:
+	_refresh_all()
+
+
+func _on_achievements_changed(_achievements: Dictionary) -> void:
 	_refresh_all()
 
 

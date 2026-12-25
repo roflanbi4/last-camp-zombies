@@ -78,6 +78,25 @@ const MUTE_BUTTON_MARGIN_H: float = 6.0
 const MUTE_BUTTON_MARGIN_V: float = 2.0
 const MUTE_ICON_ON: String = "🔊"
 const MUTE_ICON_OFF: String = "🔇"
+## Компактная кнопка паузы «||» рядом с кнопкой звука в правом верхнем углу.
+const PAUSE_BUTTON_TEXT: String = "||"
+const PAUSE_BUTTON_SIZE: Vector2 = Vector2(38.0, 28.0)
+const PAUSE_BUTTON_FONT_SIZE: int = 16
+const PAUSE_BUTTON_MARGIN_H: float = 6.0
+const PAUSE_BUTTON_MARGIN_V: float = 2.0
+## Окно паузы (StyleBoxFlat): затемнение, панель и 3 кнопки.
+const PAUSE_MENU_TITLE: String = "ПАУЗА"
+const PAUSE_MENU_DIM_COLOR: Color = Color(0.02, 0.03, 0.05, 0.72)
+const PAUSE_MENU_PANEL_BG_COLOR: Color = Color(0.11, 0.12, 0.15, 0.98)
+const PAUSE_MENU_PANEL_BORDER_COLOR: Color = Color(0.26, 0.28, 0.33, 1.0)
+const PAUSE_MENU_PANEL_PADDING: float = 22.0
+const PAUSE_MENU_TITLE_FONT_SIZE: int = 28
+const PAUSE_MENU_TITLE_COLOR: Color = Color(1.0, 0.85, 0.45)
+const PAUSE_MENU_BUTTON_SIZE: Vector2 = Vector2(280.0, 50.0)
+const PAUSE_MENU_BUTTON_FONT_SIZE: int = 18
+const PAUSE_MENU_CONTINUE_TEXT: String = "Продолжить"
+const PAUSE_MENU_RESTART_TEXT: String = "Перезапустить"
+const PAUSE_MENU_MAIN_MENU_TEXT: String = "В главное меню"
 ## Полоса здоровья Костра: ярко-оранжевая заливка с тёмной окантовкой.
 const HP_BAR_BG_COLOR: Color = Color(0.08, 0.09, 0.11, 0.95)
 const HP_BAR_BORDER_COLOR: Color = Color(0.0, 0.0, 0.0, 0.9)
@@ -146,13 +165,12 @@ const NIGHT_COUNTER_TOP_OFFSET: float = 62.0
 const NIGHT_COUNTER_HEIGHT: float = 26.0
 const NIGHT_COUNTER_HALF_WIDTH: float = 140.0
 const NIGHT_COUNTER_COLOR: Color = Color(1.0, 0.55, 0.5)
-## Красная пульсирующая рамка у края экрана, когда зомби ближе DANGER_EDGE_DISTANCE
-## к Костру (кроме случая, когда Костёр разрушен).
-const DANGER_EDGE_DISTANCE: float = 150.0
-const DANGER_EDGE_PULSE_SPEED: float = 3.0
-const DANGER_EDGE_MIN_ALPHA: float = 0.20
-const DANGER_EDGE_MAX_ALPHA: float = 0.60
-const DANGER_EDGE_COLOR: Color = Color(1.0, 0.10, 0.08, 1.0)
+## Красная рамка у края экрана: плавная вспышка при получении Костром урона
+## с мягким затуханием за DAMAGE_EDGE_FADE_OUT секунд (1.2 с).
+const DAMAGE_EDGE_FADE_IN: float = 0.08
+const DAMAGE_EDGE_FADE_OUT: float = 1.2
+const DAMAGE_EDGE_MAX_ALPHA: float = 0.85
+const DAMAGE_EDGE_COLOR: Color = Color(1.0, 0.10, 0.08, 1.0)
 ## Плашка ночного модификатора: показывается на 3.5 сек в начале ночи (с 3-й волны).
 const MODIFIER_BANNER_HOLD_TIME: float = 3.5
 const MODIFIER_BANNER_FADE_IN: float = 0.15
@@ -218,6 +236,9 @@ var _hp_bar: ProgressBar = null
 var _grenade_button: Button = null
 var _ad_button: Button = null
 var _mute_button: Button = null
+var _pause_button: Button = null
+var _pause_menu: Control = null
+var _pause_open: bool = false
 var _start_wave_button: Button = null
 var _respawn_label: Label = null
 ## Остаток перезарядки кнопки рекламы припасов, сек (0 — кнопка активна).
@@ -267,9 +288,9 @@ var _wave_cleared_banner: PanelContainer = null
 var _wave_cleared_tween: Tween = null
 ## Ночной счётчик врагов под верхней панелью.
 var _night_counter_label: Label = null
-## Красная рамка-предупреждение у края экрана (зомби рядом с Костру).
+## Красная рамка-вспышка у края экрана при получении Костром урона.
 var _danger_edge: TextureRect = null
-var _danger_edge_time: float = 0.0
+var _danger_edge_tween: Tween = null
 ## Плашка ночного модификатора (заголовок + описание) и её Tween.
 var _modifier_banner: PanelContainer = null
 var _modifier_banner_tween: Tween = null
@@ -295,6 +316,7 @@ func _ready() -> void:
 	_build_boss_banner()
 	_build_wave_cleared_banner()
 	_build_modifier_banner()
+	_build_pause_menu()
 
 	GameManager.resources_changed.connect(_on_resources_changed)
 	GameManager.gears_changed.connect(_on_gears_changed)
@@ -329,7 +351,6 @@ func _process(delta: float) -> void:
 	_refresh_fuel_button()
 	_refresh_low_hp_vignette(delta)
 	_refresh_night_counter()
-	_refresh_danger_edge(delta)
 	_refresh_offscreen_indicators()
 	_refresh_tutorial(delta)
 
@@ -388,6 +409,8 @@ func _on_ad_finished(_rewarded: bool) -> void:
 
 ## Открыт ли экран, который сам удерживает паузу (меню, выбор карточек, поражение).
 func _is_blocking_ui_open() -> bool:
+	if _pause_open:
+		return true
 	var scene: Node = get_tree().current_scene
 	if scene == null:
 		return false
@@ -477,6 +500,15 @@ func _build_top_bar() -> void:
 	_apply_hud_button_style(_mute_button, MUTE_BUTTON_MARGIN_H, MUTE_BUTTON_MARGIN_V)
 	_mute_button.pressed.connect(_on_mute_pressed)
 	bar.add_child(_mute_button)
+
+	_pause_button = _make_button(PAUSE_BUTTON_TEXT)
+	_pause_button.name = "PauseButton"
+	_pause_button.custom_minimum_size = PAUSE_BUTTON_SIZE
+	_pause_button.add_theme_font_size_override("font_size", PAUSE_BUTTON_FONT_SIZE)
+	_pause_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_apply_hud_button_style(_pause_button, PAUSE_BUTTON_MARGIN_H, PAUSE_BUTTON_MARGIN_V)
+	_pause_button.pressed.connect(_on_pause_pressed)
+	bar.add_child(_pause_button)
 
 
 ## Группа «иконка ресурса + счётчик» для верхней панели.
@@ -762,7 +794,7 @@ func _build_danger_edge() -> void:
 	if _danger_edge != null:
 		return
 	var gradient: Gradient = Gradient.new()
-	var edge_color: Color = Color(DANGER_EDGE_COLOR.r, DANGER_EDGE_COLOR.g, DANGER_EDGE_COLOR.b, 1.0)
+	var edge_color: Color = Color(DAMAGE_EDGE_COLOR.r, DAMAGE_EDGE_COLOR.g, DAMAGE_EDGE_COLOR.b, 1.0)
 	gradient.set_color(0, Color(edge_color.r, edge_color.g, edge_color.b, 0.0))
 	gradient.set_color(1, edge_color)
 	gradient.add_point(0.70, Color(edge_color.r, edge_color.g, edge_color.b, 0.0))
@@ -793,37 +825,26 @@ func _build_danger_edge() -> void:
 	add_child(_danger_edge)
 
 
-## Пульсирующая красная рамка, пока хоть один живой зомби ближе DANGER_EDGE_DISTANCE
-## к Костру. При разрушенном Костре и при отсутствии угрозы — скрыта.
-func _refresh_danger_edge(delta: float) -> void:
+## Плавная красная вспышка рамки при получении Костром урона:
+## быстрый подъём прозрачности и мягкое затухание за DAMAGE_EDGE_FADE_OUT (1.2 с).
+func _flash_damage_edge() -> void:
 	if _danger_edge == null:
 		return
-	if _campfire_destroyed or not _is_enemy_near_campfire():
-		if _danger_edge.visible:
-			_danger_edge.visible = false
-			_danger_edge.modulate.a = 0.0
-		_danger_edge_time = 0.0
-		return
+	if _danger_edge_tween != null and _danger_edge_tween.is_valid():
+		_danger_edge_tween.kill()
 	_danger_edge.visible = true
-	_danger_edge_time += delta
-	var pulse: float = 0.5 + 0.5 * sin(_danger_edge_time * DANGER_EDGE_PULSE_SPEED)
-	_danger_edge.modulate.a = lerpf(DANGER_EDGE_MIN_ALPHA, DANGER_EDGE_MAX_ALPHA, pulse)
+	_danger_edge_tween = create_tween()
+	_danger_edge_tween.tween_property(_danger_edge, "modulate:a", DAMAGE_EDGE_MAX_ALPHA, DAMAGE_EDGE_FADE_IN)
+	_danger_edge_tween.tween_property(_danger_edge, "modulate:a", 0.0, DAMAGE_EDGE_FADE_OUT)
+	_danger_edge_tween.tween_callback(_hide_damage_edge)
 
 
-## Есть ли живой зомби в радиусе DANGER_EDGE_DISTANCE от Костра.
-func _is_enemy_near_campfire() -> bool:
-	var fire: Campfire = _resolve_campfire()
-	if fire == null or fire.is_destroyed():
-		return false
-	var radius_sq: float = DANGER_EDGE_DISTANCE * DANGER_EDGE_DISTANCE
-	for node in get_tree().get_nodes_in_group(ENEMIES_GROUP):
-		if not (node is Node2D) or node.is_queued_for_deletion():
-			continue
-		if node.has_method("is_dead") and node.is_dead():
-			continue
-		if fire.global_position.distance_squared_to((node as Node2D).global_position) <= radius_sq:
-			return true
-	return false
+## Скрывает рамку после затухания вспышки.
+func _hide_damage_edge() -> void:
+	if _danger_edge == null:
+		return
+	_danger_edge.visible = false
+	_danger_edge.modulate.a = 0.0
 
 
 ## Ночной счётчик врагов: компактная строка под верхней панелью по центру экрана.
@@ -948,6 +969,126 @@ func _hide_modifier_banner() -> void:
 		_modifier_banner.visible = false
 
 
+# --- Пауза ---------------------------------------------------------------
+
+## Компактное окно паузы: затемнение экрана, панель и 3 кнопки.
+func _build_pause_menu() -> void:
+	if _pause_menu != null:
+		return
+	_pause_menu = Control.new()
+	_pause_menu.name = "PauseMenu"
+	_pause_menu.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_pause_menu.mouse_filter = Control.MOUSE_FILTER_STOP
+	_pause_menu.visible = false
+	add_child(_pause_menu)
+
+	var dim: ColorRect = ColorRect.new()
+	dim.name = "Dim"
+	dim.color = PAUSE_MENU_DIM_COLOR
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_pause_menu.add_child(dim)
+
+	var center: CenterContainer = CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_pause_menu.add_child(center)
+
+	var panel: PanelContainer = PanelContainer.new()
+	panel.name = "PausePanel"
+	panel.add_theme_stylebox_override("panel", _make_pause_panel_style())
+	center.add_child(panel)
+
+	var box: VBoxContainer = VBoxContainer.new()
+	box.add_theme_constant_override("separation", 12)
+	panel.add_child(box)
+
+	var title: Label = Label.new()
+	title.text = PAUSE_MENU_TITLE
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", PAUSE_MENU_TITLE_FONT_SIZE)
+	title.add_theme_color_override("font_color", PAUSE_MENU_TITLE_COLOR)
+	title.add_theme_color_override("font_outline_color", Color.BLACK)
+	title.add_theme_constant_override("outline_size", 5)
+	box.add_child(title)
+
+	var continue_button: Button = _make_pause_menu_button(PAUSE_MENU_CONTINUE_TEXT)
+	continue_button.pressed.connect(_on_pause_continue_pressed)
+	box.add_child(continue_button)
+
+	var restart_button: Button = _make_pause_menu_button(PAUSE_MENU_RESTART_TEXT)
+	restart_button.pressed.connect(_on_pause_restart_pressed)
+	box.add_child(restart_button)
+
+	var menu_button: Button = _make_pause_menu_button(PAUSE_MENU_MAIN_MENU_TEXT)
+	menu_button.pressed.connect(_on_pause_menu_pressed)
+	box.add_child(menu_button)
+
+
+## Стиль панели окна паузы: тёмно-графитовый фон, рамка, скругление и тень.
+func _make_pause_panel_style() -> StyleBoxFlat:
+	var style: StyleBoxFlat = StyleBoxFlat.new()
+	style.bg_color = PAUSE_MENU_PANEL_BG_COLOR
+	style.border_color = PAUSE_MENU_PANEL_BORDER_COLOR
+	style.set_border_width_all(2)
+	style.set_corner_radius_all(14)
+	style.shadow_color = Color(0.0, 0.0, 0.0, 0.55)
+	style.shadow_size = 18
+	style.shadow_offset = Vector2(0.0, 6.0)
+	style.set_content_margin_all(PAUSE_MENU_PANEL_PADDING)
+	return style
+
+
+## Кнопка окна паузы: широкая, с шрифтом 18 и стилем HUD-кнопок.
+func _make_pause_menu_button(text: String) -> Button:
+	var button: Button = _make_button(text)
+	button.custom_minimum_size = PAUSE_MENU_BUTTON_SIZE
+	button.add_theme_font_size_override("font_size", PAUSE_MENU_BUTTON_FONT_SIZE)
+	_apply_hud_button_style(button, 18.0, 8.0)
+	return button
+
+
+## Кнопка «||»: открывает окно паузы и ставит дерево на паузу.
+func _on_pause_pressed() -> void:
+	if _pause_open:
+		return
+	_pause_open = true
+	if _pause_menu != null:
+		_pause_menu.visible = true
+	_reset_joystick()
+	get_tree().paused = true
+	YandexSDK.gameplay_stop()
+
+
+## Закрывает окно паузы (без изменения get_tree().paused).
+func _close_pause_menu() -> void:
+	_pause_open = false
+	if _pause_menu != null:
+		_pause_menu.visible = false
+
+
+## «Продолжить»: закрываем окно и снимаем паузу дерева.
+func _on_pause_continue_pressed() -> void:
+	_close_pause_menu()
+	get_tree().paused = false
+	YandexSDK.gameplay_start()
+
+
+## «Перезапустить»: снимаем паузу, помечаем авто-старт нового забега и перезагружаем сцену.
+func _on_pause_restart_pressed() -> void:
+	_close_pause_menu()
+	GameManager.auto_start_run = true
+	get_tree().paused = false
+	get_tree().reload_current_scene()
+
+
+## «В главное меню»: сохраняем прогресс, снимаем паузу и перезагружаем сцену.
+func _on_pause_menu_pressed() -> void:
+	_close_pause_menu()
+	GameManager.save_progress()
+	get_tree().paused = false
+	get_tree().reload_current_scene()
+
+
 ## Кнопка-подсказка «[E] Подбросить дрова (15 Дер.)» внизу по центру (скрыта по умолчанию).
 func _build_fuel_button() -> void:
 	if _fuel_button != null:
@@ -1018,6 +1159,8 @@ func _on_fuel_pressed() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if get_tree().paused or _pause_open:
+		return
 	if not (event is InputEventKey):
 		return
 	var key_event: InputEventKey = event as InputEventKey
@@ -1430,6 +1573,8 @@ func _try_bind_campfire() -> void:
 	_bound_campfire = fire
 	if not fire.hp_changed.is_connected(_on_campfire_hp_changed):
 		fire.hp_changed.connect(_on_campfire_hp_changed)
+	if not fire.damaged.is_connected(_on_campfire_damaged):
+		fire.damaged.connect(_on_campfire_damaged)
 	if not fire.campfire_destroyed.is_connected(_on_campfire_destroyed):
 		fire.campfire_destroyed.connect(_on_campfire_destroyed)
 	_on_campfire_hp_changed(fire.current_hp, fire.max_hp)
@@ -1620,10 +1765,18 @@ func _on_campfire_hp_changed(current_hp: int, max_hp: int) -> void:
 	_campfire_destroyed = false
 
 
+## Костёр получил урон: запускаем плавную красную вспышку рамки по краям экрана.
+func _on_campfire_damaged(_amount: int) -> void:
+	_flash_damage_edge()
+
+
 func _on_campfire_destroyed() -> void:
 	_hp_bar.value = 0.0
 	_campfire_hp_ratio = 0.0
 	_campfire_destroyed = true
+	if _danger_edge_tween != null and _danger_edge_tween.is_valid():
+		_danger_edge_tween.kill()
+	_hide_damage_edge()
 
 
 func _on_grenade_pressed() -> void:
