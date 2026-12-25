@@ -260,12 +260,12 @@ func _refresh_achievements() -> void:
 		var title: String = str(data["title"])
 		var reward: int = int(data["reward"])
 		if GameManager.is_achievement_completed(ach_id):
-			label.text = "✓ %s · +%d ⚙" % [title, reward]
+			label.text = "%s — выполнено (+%d шест.)" % [title, reward]
 			label.add_theme_color_override("font_color", ACHIEVEMENTS_DONE_COLOR)
 		else:
 			var target: int = int(data["target"])
 			var progress: int = mini(GameManager.get_achievement_progress(ach_id), target)
-			label.text = "▢ %s (%d/%d) · +%d ⚙" % [title, progress, target, reward]
+			label.text = "%s (%d/%d) · +%d шест." % [title, progress, target, reward]
 			label.add_theme_color_override("font_color", RECORD_COLOR)
 
 
@@ -339,7 +339,7 @@ func _refresh_all() -> void:
 		var lvl: int = int(GameManager.meta_upgrades.get(upgrade_id, 0))
 		var cost: int = GameManager.get_meta_cost(upgrade_id)
 		var button: Button = _upgrade_buttons[upgrade_id] as Button
-		button.text = "%s  •  ур. %d  •  %d⚙" % [info[1], lvl, cost]
+		button.text = "%s  •  ур. %d  •  %d шест." % [info[1], lvl, cost]
 		button.disabled = GameManager.gears < cost
 	_refresh_achievements()
 

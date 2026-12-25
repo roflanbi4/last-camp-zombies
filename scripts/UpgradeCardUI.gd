@@ -29,38 +29,49 @@ const CATEGORY_WEAPON_COLOR: Color = Color(0.902, 0.494, 0.133) # #e67e22 — о
 const CATEGORY_ECONOMY_COLOR: Color = Color(0.180, 0.800, 0.443) # #2ecc71 — экономика
 const CATEGORY_DEFENSE_COLOR: Color = Color(0.204, 0.596, 0.859) # #3498db — защита
 const ACCENT_COLOR: Color = Color(0.902, 0.494, 0.133) # #e67e22
-## Эмодзи-иконки категорий.
-const ICON_WEAPON: String = "⚔"
-const ICON_ECONOMY: String = "✦"
-const ICON_DEFENSE: String = "◈"
+## Иконка карточки: спрайт 36x36 из res://assets/sprites/ (stretch KEEP_ASPECT_CENTERED)
+## и стилизованная пиксельная плашка с коротким словом вместо эмодзи (в Web-шрифте
+## эмодзи превращаются в квадратики).
+const CARD_ICON_SIZE: float = 36.0
+const CARD_BADGE_FONT_SIZE: int = 12
+const CARD_BADGE_PADDING_H: float = 6.0
+const CARD_BADGE_PADDING_V: float = 2.0
+const CARD_BADGE_TEXT_COLOR: Color = Color(0.96, 0.96, 0.98)
+const CARD_BADGE_BORDER_WIDTH: int = 2
+const CARD_BADGE_CORNER_RADIUS: int = 4
+const CARD_BADGE_BG_DARKEN: float = 0.68
 
 ## Пул карточек: id должен совпадать с веткой match в GameManager.apply_upgrade_card().
-## icon/category задают эмодзи-иконку и цвет рамки карточки.
+## sprite — путь к спрайту из res://assets/sprites/, badge — короткое слово на плашке,
+## category задаёт цвет рамки и плашки карточки.
 const CARD_POOL: Array = [
-	{"id": "turret_damage", "title": "Заточка стволов", "desc": "+20% урон турелей", "icon": ICON_WEAPON, "category": "weapon"},
-	{"id": "barricade_hp", "title": "Укреплённые мешки", "desc": "+25% прочность баррикад", "icon": ICON_DEFENSE, "category": "defense"},
-	{"id": "worker_speed", "title": "Бодрые рабочие", "desc": "+15% скорость рабочих", "icon": ICON_ECONOMY, "category": "economy"},
-	{"id": "worker_capacity", "title": "Большие рюкзаки", "desc": "+2 вместимость рабочих", "icon": ICON_ECONOMY, "category": "economy"},
-	{"id": "player_speed", "title": "Лёгкие ботинки", "desc": "+10% скорость бега игрока", "icon": ICON_WEAPON, "category": "weapon"},
-	{"id": "gather_bonus", "title": "Острые инструменты", "desc": "+1 ресурс за каждую добычу", "icon": ICON_ECONOMY, "category": "economy"},
-	{"id": "salvage", "title": "Склад металлолома", "desc": "Сразу +30 дерева и +15 металлолома", "icon": ICON_ECONOMY, "category": "economy"},
-	{"id": "grenade_module", "title": "Гранатомёт", "desc": "Активный модуль: граната", "icon": ICON_WEAPON, "category": "weapon"},
-	{"id": "drone_module", "title": "Разведдрон", "desc": "Активный модуль: дрон", "icon": ICON_WEAPON, "category": "weapon"},
+	{"id": "turret_damage", "title": "Заточка стволов", "desc": "+20% урон турелей", "sprite": "res://assets/sprites/mg_head.png", "badge": "УРОН", "category": "weapon"},
+	{"id": "barricade_hp", "title": "Укреплённые мешки", "desc": "+25% прочность баррикад", "sprite": "res://assets/sprites/barricade.png", "badge": "ЩИТ", "category": "defense"},
+	{"id": "worker_speed", "title": "Бодрые рабочие", "desc": "+15% скорость рабочих", "sprite": "res://assets/sprites/worker.png", "badge": "СКОРОСТЬ", "category": "economy"},
+	{"id": "worker_capacity", "title": "Большие рюкзаки", "desc": "+2 вместимость рабочих", "sprite": "res://assets/sprites/worker.png", "badge": "РЮКЗАК", "category": "economy"},
+	{"id": "player_speed", "title": "Лёгкие ботинки", "desc": "+10% скорость бега игрока", "sprite": "res://assets/sprites/player.png", "badge": "СКОРОСТЬ", "category": "weapon"},
+	{"id": "gather_bonus", "title": "Острые инструменты", "desc": "+1 ресурс за каждую добычу", "sprite": "res://assets/sprites/wood_icon.png", "badge": "СБОР", "category": "economy"},
+	{"id": "salvage", "title": "Склад металлолома", "desc": "Сразу +30 дерева и +15 металлолома", "sprite": "res://assets/sprites/scrap_pile.png", "badge": "СКЛАД", "category": "economy"},
+	{"id": "grenade_module", "title": "Гранатомёт", "desc": "Активный модуль: граната", "sprite": "res://assets/sprites/flamer_head.png", "badge": "ОГОНЬ", "category": "weapon"},
+	{"id": "drone_module", "title": "Разведдрон", "desc": "Активный модуль: дрон", "sprite": "res://assets/sprites/drone.png", "badge": "ДРОН", "category": "weapon"},
 	# --- Карточки-синергии (меняют правила игры) ---
-	{"id": "incendiary_ammo", "title": "Зажигательные патроны", "desc": "Пулемёт поджигает зомби: 5 урона/с в течение 3 с", "icon": ICON_WEAPON, "category": "weapon"},
-	{"id": "scavenger_magnet", "title": "Магнит мусорщика", "desc": "×2 радиус добычи ресурсов и сбора шестерёнок", "icon": ICON_ECONOMY, "category": "economy"},
-	{"id": "campfire_shockwave", "title": "Шоковая волна", "desc": "Костёр раз в 10 с отбрасывает зомби (160 px)", "icon": ICON_DEFENSE, "category": "defense"},
-	{"id": "double_hire", "title": "Двойной наём", "desc": "Рабочие нанимаются по 2 по цене одного", "icon": ICON_ECONOMY, "category": "economy"},
+	{"id": "incendiary_ammo", "title": "Зажигательные патроны", "desc": "Пулемёт поджигает зомби: 5 урона/с в течение 3 с", "sprite": "res://assets/sprites/flamer_head.png", "badge": "ОГОНЬ", "category": "weapon"},
+	{"id": "scavenger_magnet", "title": "Магнит мусорщика", "desc": "×2 радиус добычи ресурсов и сбора шестерёнок", "sprite": "res://assets/sprites/scrap_icon.png", "badge": "СБОР", "category": "economy"},
+	{"id": "campfire_shockwave", "title": "Шоковая волна", "desc": "Костёр раз в 10 с отбрасывает зомби (160 px)", "sprite": "res://assets/sprites/campfire.png", "badge": "ВОЛНА", "category": "defense"},
+	{"id": "double_hire", "title": "Двойной наём", "desc": "Рабочие нанимаются по 2 по цене одного", "sprite": "res://assets/sprites/worker.png", "badge": "НАЁМ", "category": "economy"},
 ]
 
 var _root: Control = null
 var _cards: Array[Button] = []
-var _card_icon_labels: Array[Label] = []
+var _card_icon_rects: Array[TextureRect] = []
+var _card_badge_labels: Array[Label] = []
 var _card_title_labels: Array[Label] = []
 var _card_desc_labels: Array[Label] = []
 var _card_separators: Array[ColorRect] = []
 var _reroll_button: Button = null
 var _offer: Array[Dictionary] = []
+## Кэш загруженных текстур спрайтов карточек (путь -> Texture2D).
+var _texture_cache: Dictionary = {}
 
 
 func _ready() -> void:
@@ -139,7 +150,9 @@ func _refresh_buttons() -> void:
 			var data: Dictionary = _offer[i]
 			var category: String = str(data.get("category", "weapon"))
 			var accent: Color = _category_color(category)
-			_card_icon_labels[i].text = str(data.get("icon", ICON_WEAPON))
+			_card_icon_rects[i].texture = _load_card_texture(str(data.get("sprite", "")))
+			_card_badge_labels[i].text = str(data.get("badge", ""))
+			_apply_badge_style(_card_badge_labels[i], accent)
 			_card_title_labels[i].text = str(data["title"])
 			_card_desc_labels[i].text = str(data["desc"])
 			_card_separators[i].color = Color(accent.r, accent.g, accent.b, SEPARATOR_ALPHA)
@@ -148,6 +161,33 @@ func _refresh_buttons() -> void:
 			card.visible = true
 		else:
 			card.visible = false
+
+
+## Загружает текстуру спрайта карточки по пути из res://assets/sprites/ (с кэшем).
+## Пустой путь или отсутствующий файл -> null (TextureRect просто пустой).
+func _load_card_texture(path: String) -> Texture2D:
+	if path.is_empty():
+		return null
+	if _texture_cache.has(path):
+		return _texture_cache[path] as Texture2D
+	var texture: Texture2D = load(path) as Texture2D
+	_texture_cache[path] = texture
+	return texture
+
+
+## Стилизованная «пиксельная» плашка под короткое слово: тёмная заливка в тон
+## категории, цветная рамка 2 px и небольшое скругление.
+func _apply_badge_style(badge: Label, accent: Color) -> void:
+	var style: StyleBoxFlat = StyleBoxFlat.new()
+	style.bg_color = accent.darkened(CARD_BADGE_BG_DARKEN)
+	style.border_color = accent
+	style.set_border_width_all(CARD_BADGE_BORDER_WIDTH)
+	style.set_corner_radius_all(CARD_BADGE_CORNER_RADIUS)
+	style.content_margin_left = CARD_BADGE_PADDING_H
+	style.content_margin_right = CARD_BADGE_PADDING_H
+	style.content_margin_top = CARD_BADGE_PADDING_V
+	style.content_margin_bottom = CARD_BADGE_PADDING_V
+	badge.add_theme_stylebox_override("normal", style)
 
 
 ## Цвет рамки/акцента карточки по её категории.
@@ -243,11 +283,27 @@ func _make_card(index: int) -> Button:
 	vbox.add_theme_constant_override("separation", 8)
 	margin.add_child(vbox)
 
-	var icon_label: Label = Label.new()
-	icon_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	icon_label.add_theme_font_size_override("font_size", 44)
-	icon_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	vbox.add_child(icon_label)
+	# Верх карточки: спрайт 36x36 (KEEP_ASPECT_CENTERED) и пиксельная плашка с
+	# коротким словом (ДРОН, ЩИТ, ОГОНЬ и т.п.) — без эмодзи, чтобы в Web-шрифте
+	# не появлялись квадратики.
+	var icon_rect: TextureRect = TextureRect.new()
+	icon_rect.name = "Icon"
+	icon_rect.custom_minimum_size = Vector2(CARD_ICON_SIZE, CARD_ICON_SIZE)
+	icon_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	icon_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	icon_rect.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	icon_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vbox.add_child(icon_rect)
+
+	var badge_label: Label = Label.new()
+	badge_label.name = "Badge"
+	badge_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	badge_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	badge_label.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	badge_label.add_theme_font_size_override("font_size", CARD_BADGE_FONT_SIZE)
+	badge_label.add_theme_color_override("font_color", CARD_BADGE_TEXT_COLOR)
+	badge_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vbox.add_child(badge_label)
 
 	var title_label: Label = Label.new()
 	title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -272,7 +328,8 @@ func _make_card(index: int) -> Button:
 	desc_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vbox.add_child(desc_label)
 
-	_card_icon_labels.append(icon_label)
+	_card_icon_rects.append(icon_rect)
+	_card_badge_labels.append(badge_label)
 	_card_title_labels.append(title_label)
 	_card_desc_labels.append(desc_label)
 	_card_separators.append(separator)

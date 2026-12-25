@@ -18,7 +18,12 @@ const WORKER_LIMIT_GEARS_REWARD: int = 15
 ## Всплывающий текст при достигнутом лимите рабочих: цвет, смещение и текст.
 const LIMIT_TEXT_COLOR: Color = Color(1.0, 0.85, 0.35)
 const LIMIT_TEXT_OFFSET_Y: float = -26.0
-const LIMIT_TEXT: String = "Лимит рабочих! +15 ⚙"
+const LIMIT_TEXT: String = "Лимит рабочих! +15 шест."
+## Группа игрока (Player добавляет себя в неё в _ready).
+const PLAYER_GROUP: String = "player"
+## Радиус надёжного спасения, px: в _process игрок проверяется по дистанции,
+## без опоры только на сигналы коллизии (в Web они могут не сработать).
+const RESCUE_RADIUS: float = 48.0
 
 @export var rescue_wood_cost: int = 10
 ## Сцена рабочего (Worker.tscn), которого получит игрок.
@@ -35,6 +40,35 @@ func _ready() -> void:
 	body_entered.connect(_on_body_entered)
 	body_exited.connect(_on_body_exited)
 	GameManager.resources_changed.connect(_on_resources_changed)
+
+
+## Надёжная проверка в Web: каждый кадр сравниваем дистанцию до игрока из группы
+## "player". Если игрок ближе RESCUE_RADIUS и хватает дерева — спасаем напрямую,
+## не дожидаясь сигналов body_entered/body_exited.
+func _process(_delta: float) -> void:
+	if _rescued:
+		return
+	if not _is_player_within_rescue_radius():
+		return
+	_player_inside = true
+	if GameManager.has_resources(rescue_wood_cost, 0):
+		_try_rescue()
+
+
+## Есть ли живой игрок в радиусе RESCUE_RADIUS от выжившего.
+func _is_player_within_rescue_radius() -> bool:
+	if not is_inside_tree():
+		return false
+	var radius_sq: float = RESCUE_RADIUS * RESCUE_RADIUS
+	for node in get_tree().get_nodes_in_group(PLAYER_GROUP):
+		if not (node is Node2D):
+			continue
+		var player_node: Node2D = node as Node2D
+		if player_node is Player and (player_node as Player).is_dead:
+			continue
+		if global_position.distance_squared_to(player_node.global_position) <= radius_sq:
+			return true
+	return false
 
 
 func _on_body_entered(body: Node2D) -> void:

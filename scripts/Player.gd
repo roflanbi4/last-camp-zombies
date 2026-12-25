@@ -34,6 +34,20 @@ const SCRAP_COLOR: Color = Color(0.604, 0.639, 0.678)
 ## Группа игрока (по ней HUD находит Player).
 const PLAYER_GROUP: String = "player"
 const ENEMIES_GROUP: String = "enemies"
+## Границы арены (мировые координаты): игрок не может убежать в бесконечную пустоту.
+const ARENA_MIN: Vector2 = Vector2(-1100.0, -700.0)
+const ARENA_MAX: Vector2 = Vector2(1100.0, 700.0)
+## Кириллические клавиши ЦФЫВ (русская раскладка в браузере). В Godot 4 у enum Key
+## нет констант KEY_CYRILLIC_*: keycode печатной клавиши равен Unicode-коду символа,
+## поэтому задаём коды Ц/Ы/Ф/В явно (верхний и нижний регистр).
+const RU_KEY_TSE_UPPER: int = 0x426
+const RU_KEY_TSE_LOWER: int = 0x446
+const RU_KEY_YERU_UPPER: int = 0x42B
+const RU_KEY_YERU_LOWER: int = 0x44B
+const RU_KEY_EF_UPPER: int = 0x424
+const RU_KEY_EF_LOWER: int = 0x444
+const RU_KEY_VE_UPPER: int = 0x412
+const RU_KEY_VE_LOWER: int = 0x432
 ## Автострельба: радиус поиска цели, интервал выстрела, урон.
 const AUTO_FIRE_RANGE: float = 220.0
 const AUTO_FIRE_INTERVAL: float = 0.7
@@ -53,7 +67,8 @@ const GRENADE_SHOCKWAVE_END_SCALE: float = 1.35
 const GRENADE_SHOCKWAVE_FILL_COLOR: Color = Color(1.0, 0.45, 0.12, 0.45)
 const GRENADE_SHOCKWAVE_RING_COLOR: Color = Color(1.0, 0.30, 0.10, 0.95)
 const GRENADE_SHOCKWAVE_RING_WIDTH: float = 8.0
-const EXPLOSION_SOUND_DB: float = -15.0
+## Громкость взрыва гранаты, дБ (снижена на 6 дБ, чтобы не резал слух).
+const EXPLOSION_SOUND_DB: float = -21.0
 ## Обгоревшее пятно на земле после взрыва гранаты: Polygon2D с z_index = -45,
 ## плавно исчезает за SCORCH_FADE_TIME (15 с) через Tween.
 const SCORCH_Z_INDEX: int = -45
@@ -311,6 +326,9 @@ func _physics_process(delta: float) -> void:
 		velocity = input_dir * get_move_speed()
 		_update_walk_animation(delta, input_dir)
 	move_and_slide()
+	# Границы арены: не даём игроку уйти за пределы карты в пустоту.
+	global_position.x = clampf(global_position.x, ARENA_MIN.x, ARENA_MAX.x)
+	global_position.y = clampf(global_position.y, ARENA_MIN.y, ARENA_MAX.y)
 	_update_drone_visual(delta)
 	_update_step_sound(delta, is_dashing)
 
@@ -451,17 +469,47 @@ func get_move_speed() -> float:
 	return move_speed * float(GameManager.get_modifier("player_speed_mult", 1.0))
 
 
-## Текущее направление движения с клавиатуры/джойстика (WASD, стрелки, ui_*).
+## Текущее направление движения с клавиатуры/джойстика (WASD/ЦФЫВ, стрелки, ui_*).
 func _read_move_input() -> Vector2:
 	var input_dir: Vector2 = Input.get_vector("ui_left", "ui_right", "ui_up", "ui_down")
-	# Стрелки клавиатуры как альтернатива WASD (в input map привязаны только WASD).
-	var arrow_dir: Vector2 = Vector2(
-		float(Input.is_key_pressed(KEY_RIGHT)) - float(Input.is_key_pressed(KEY_LEFT)),
-		float(Input.is_key_pressed(KEY_DOWN)) - float(Input.is_key_pressed(KEY_UP)))
-	input_dir += arrow_dir
+	# Стрелки и WASD/ЦФЫВ напрямую: в input map привязаны только латинские WASD,
+	# а в браузере при русской раскладке приходят кириллические KEY_CYRILLIC_*.
+	var key_dir: Vector2 = Vector2(
+		float(_is_move_right_pressed()) - float(_is_move_left_pressed()),
+		float(_is_move_down_pressed()) - float(_is_move_up_pressed()))
+	input_dir += key_dir
 	if input_dir.length() > 1.0:
 		input_dir = input_dir.normalized()
 	return input_dir
+
+
+## Влево: стрелка, A (латиница) или Ф (русская раскладка ЦФЫВ).
+## physical_keycode (KEY_A) одинаков для любой раскладки — страхует Web-сборку.
+func _is_move_left_pressed() -> bool:
+	return (Input.is_key_pressed(KEY_LEFT)
+		or Input.is_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_A)
+		or Input.is_key_pressed(RU_KEY_EF_UPPER as Key) or Input.is_key_pressed(RU_KEY_EF_LOWER as Key))
+
+
+## Вправо: стрелка, D (латиница) или В (русская раскладка ЦФЫВ).
+func _is_move_right_pressed() -> bool:
+	return (Input.is_key_pressed(KEY_RIGHT)
+		or Input.is_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_D)
+		or Input.is_key_pressed(RU_KEY_VE_UPPER as Key) or Input.is_key_pressed(RU_KEY_VE_LOWER as Key))
+
+
+## Вверх: стрелка, W (латиница) или Ц (русская раскладка ЦФЫВ).
+func _is_move_up_pressed() -> bool:
+	return (Input.is_key_pressed(KEY_UP)
+		or Input.is_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_W)
+		or Input.is_key_pressed(RU_KEY_TSE_UPPER as Key) or Input.is_key_pressed(RU_KEY_TSE_LOWER as Key))
+
+
+## Вниз: стрелка, S (латиница) или Ы (русская раскладка ЦФЫВ).
+func _is_move_down_pressed() -> bool:
+	return (Input.is_key_pressed(KEY_DOWN)
+		or Input.is_key_pressed(KEY_S) or Input.is_physical_key_pressed(KEY_S)
+		or Input.is_key_pressed(RU_KEY_YERU_UPPER as Key) or Input.is_key_pressed(RU_KEY_YERU_LOWER as Key))
 
 
 ## Активный рывок (Shift): ×2.8 скорости на DASH_DURATION (0.18 с), неуязвимость

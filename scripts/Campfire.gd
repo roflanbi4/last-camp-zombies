@@ -793,6 +793,25 @@ func is_fuel_boost_active() -> bool:
 	return _fuel_boost_left > 0.0
 
 
+## Клавиша «Форсаж Костра»: E в английской раскладке или У в русской (ЦФЫВ).
+## В Godot 4 нет констант KEY_CYRILLIC_*: keycode/unicode печатной клавиши равны
+## Unicode-коду символа, поэтому У задаём числовыми кодами (верхний и нижний регистр).
+## Дополнительно проверяем physical_keycode (KEY_E), чтобы работало в Web-сборке.
+const RU_KEY_U_UPPER: int = 0x423
+const RU_KEY_U_LOWER: int = 0x443
+
+static func is_fuel_key_event(event: InputEvent) -> bool:
+	if not (event is InputEventKey):
+		return false
+	var key_event: InputEventKey = event as InputEventKey
+	var code: int = int(key_event.keycode)
+	var physical: int = int(key_event.physical_keycode)
+	var unicode: int = int(key_event.unicode)
+	return (code == int(KEY_E) or physical == int(KEY_E)
+		or code == RU_KEY_U_UPPER or code == RU_KEY_U_LOWER
+		or unicode == RU_KEY_U_UPPER or unicode == RU_KEY_U_LOWER)
+
+
 ## «Форсаж Костра»: тратит 15 дерева, лечит костёр на +50 HP, на 6 сек
 ## расширяет радиус света в 1.5 раза и поджигает ближайших зомби.
 ## Возвращает true, если действие состоялось.

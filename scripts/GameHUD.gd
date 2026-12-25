@@ -49,8 +49,8 @@ const SUPPLY_AD_SCRAP: int = 15
 ## Перезарядка кнопки рекламы припасов, сек.
 const SUPPLY_AD_COOLDOWN: float = 60.0
 ## Текст кнопки рекламы: обычный и с обратным отсчётом перезарядки.
-const AD_BUTTON_TEXT: String = "▶ Припасы (Реклама)"
-const AD_BUTTON_COOLDOWN_TEXT: String = "▶ Припасы (%dс)"
+const AD_BUTTON_TEXT: String = "Припасы (Реклама)"
+const AD_BUTTON_COOLDOWN_TEXT: String = "Припасы (%dс)"
 
 const PHASE_COLOR_DAY: Color = Color(1.0, 0.92, 0.55)
 const PHASE_COLOR_DUSK: Color = Color(1.0, 0.6, 0.3)
@@ -118,7 +118,7 @@ const PAUSE_MENU_VOLUME_SLIDER_WIDTH: float = 180.0
 ## Ниже этого значения ползунка шина Master глушится (тишина).
 const PAUSE_MENU_VOLUME_MUTE_THRESHOLD: float = 0.01
 ## Кнопка рывка (мобильная): подпись, текст перезарядки, размер и шрифт.
-const DASH_BUTTON_TEXT: String = "⚡ Рывок [Shift]"
+const DASH_BUTTON_TEXT: String = "Рывок [Shift]"
 const DASH_BUTTON_COOLDOWN_TEXT: String = "Рывок: %.1fс"
 const DASH_BUTTON_SIZE: Vector2 = Vector2(150.0, 40.0)
 const DASH_BUTTON_FONT_SIZE: int = 12
@@ -128,7 +128,7 @@ const HP_BAR_BORDER_COLOR: Color = Color(0.0, 0.0, 0.0, 0.9)
 const HP_BAR_FILL_COLOR: Color = Color(1.0, 0.52, 0.12, 1.0)
 const HP_BAR_FILL_BORDER_COLOR: Color = Color(0.45, 0.18, 0.03, 1.0)
 ## Компактная кнопка досрочного старта волны (видна только в фазе DAY).
-const START_WAVE_BUTTON_TEXT: String = "⚡ Начать волну"
+const START_WAVE_BUTTON_TEXT: String = "Начать волну"
 const START_WAVE_BUTTON_SIZE: Vector2 = Vector2(132.0, 26.0)
 const START_WAVE_BUTTON_FONT_SIZE: int = 12
 const START_WAVE_BUTTON_MARGIN_H: float = 8.0
@@ -173,7 +173,7 @@ const TUTORIAL_LINE_COLOR: Color = Color(1.0, 0.86, 0.3, 1.0)
 const TUTORIAL_OUTLINE_COLOR: Color = Color(0.35, 0.2, 0.0, 0.9)
 ## Предупреждение о боссе-громиле: крупная красная плашка по центру на 3 сек.
 const WAVE_SPAWNER_GROUP: String = "wave_spawner"
-const BOSS_WARNING_TEXT: String = "⚠ ОСТОРОЖНО: ГРОМИЛА!"
+const BOSS_WARNING_TEXT: String = "ОСТОРОЖНО: ГРОМИЛА!"
 const BOSS_WARNING_FONT_SIZE: int = 40
 const BOSS_WARNING_HOLD_TIME: float = 3.0
 const BOSS_WARNING_FADE_IN: float = 0.15
@@ -182,12 +182,12 @@ const BOSS_WARNING_BG_COLOR: Color = Color(0.52, 0.05, 0.05, 0.94)
 const BOSS_WARNING_BORDER_COLOR: Color = Color(1.0, 0.25, 0.2, 1.0)
 const BOSS_WARNING_TEXT_COLOR: Color = Color(1.0, 0.92, 0.85)
 ## Фиолетовая плашка предупреждения о Некроманте (заменяет Громилу с 10-й волны).
-const NECROMANCER_WARNING_TEXT: String = "⚠ ОСТОРОЖНО: НЕКРОМАНТ!"
+const NECROMANCER_WARNING_TEXT: String = "ОСТОРОЖНО: НЕКРОМАНТ!"
 const NECROMANCER_WARNING_BG_COLOR: Color = Color(0.24, 0.08, 0.38, 0.94)
 const NECROMANCER_WARNING_BORDER_COLOR: Color = Color(0.80, 0.50, 1.0, 1.0)
 const NECROMANCER_WARNING_TEXT_COLOR: Color = Color(0.97, 0.90, 1.0)
 ## Золотая плашка «Идеальная оборона»: ночь прошла без единого урона по Костру.
-const PERFECT_DEFENSE_TEXT_FORMAT: String = "★ ИДЕАЛЬНАЯ ОБОРОНА! +%d ⚙"
+const PERFECT_DEFENSE_TEXT_FORMAT: String = "ИДЕАЛЬНАЯ ОБОРОНА! +%d шест."
 const PERFECT_DEFENSE_FONT_SIZE: int = 30
 const PERFECT_DEFENSE_HOLD_TIME: float = 2.6
 const PERFECT_DEFENSE_FADE_IN: float = 0.15
@@ -240,7 +240,7 @@ const LOW_HP_VIGNETTE_COLOR: Color = Color(0.85, 0.05, 0.05, 1.0)
 const LOW_HP_VIGNETTE_TEXTURE_SIZE: int = 128
 ## Подсказка «Форсаж Костра»: дистанция до костра, кнопка и её отступ снизу.
 const FUEL_HINT_RADIUS: float = 110.0
-const FUEL_BUTTON_TEXT: String = "[E] Подбросить дрова (15 Дер.)"
+const FUEL_BUTTON_TEXT: String = "Подбросить дрова (15 Дер.)"
 ## Текст кнопки на сенсорных устройствах: без клавиши [E], т.к. клавиатуры нет.
 const FUEL_BUTTON_TEXT_TOUCH: String = "Подбросить дрова (15 Дер.)"
 const FUEL_BUTTON_SIZE: Vector2 = Vector2(260.0, 44.0)
@@ -648,7 +648,7 @@ func _build_action_buttons() -> void:
 	box.add_theme_constant_override("separation", 12)
 	add_child(box)
 
-	_grenade_button = _make_button("Граната [Пробел]")
+	_grenade_button = _make_button("Граната [ПКМ]")
 	_grenade_button.visible = false
 	_grenade_button.pressed.connect(_on_grenade_pressed)
 	# Внутренние отступы поменьше, чтобы под текстом поместилась полоса перезарядки.
@@ -1211,7 +1211,7 @@ func _on_pause_menu_pressed() -> void:
 	get_tree().reload_current_scene()
 
 
-## Кнопка-подсказка «[E] Подбросить дрова (15 Дер.)» внизу по центру (скрыта по умолчанию).
+## Кнопка-подсказка «Подбросить дрова (15 Дер.)» внизу по центру (скрыта по умолчанию).
 func _build_fuel_button() -> void:
 	if _fuel_button != null:
 		return
@@ -1295,7 +1295,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if get_tree().paused or _pause_open:
 		return
-	if key_event.keycode != KEY_E and key_event.physical_keycode != KEY_E:
+	# E (латиница) или У (русская раскладка ЦФЫВ) — «Форсаж Костра».
+	if not Campfire.is_fuel_key_event(event):
 		return
 	if not _can_show_fuel_hint():
 		return
@@ -2080,7 +2081,7 @@ func _refresh_dash_progress(cooldown: float) -> void:
 			_dash_progress.add_theme_stylebox_override("fill", style)
 
 
-## Кнопка «⚡ Рывок»: активный рывок игрока (try_dash).
+## Кнопка «Рывок»: активный рывок игрока (try_dash).
 func _on_dash_pressed() -> void:
 	var player: Player = _resolve_player()
 	if player != null:

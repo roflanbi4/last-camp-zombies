@@ -40,7 +40,7 @@ const BUTTON_DISABLED_TEXT_COLOR: Color = Color(0.45, 0.46, 0.50)
 const PLAY_TEXT_COLOR: Color = Color(0.10, 0.08, 0.05)
 ## Кнопка удвоения шестерёнок за рекламу (видна, если за забег > 5 шестерёнок).
 const DOUBLE_GEARS_MIN: int = 5
-const DOUBLE_GEARS_BUTTON_TEXT: String = "▶ Забрать ×2 шестерёнок (Реклама)"
+const DOUBLE_GEARS_BUTTON_TEXT: String = "Забрать x2 шестерёнок (Реклама)"
 const DOUBLE_GEARS_BUTTON_FONT_SIZE: int = 18
 
 var _survived_label: Label = null
