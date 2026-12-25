@@ -9,10 +9,20 @@ extends CharacterBody2D
 ## Слой 2 = Player => бит 2; слой 3 = Resources => бит 4.
 const PLAYER_LAYER_BIT: int = 2
 const RESOURCES_LAYER_BIT: int = 4
-## Геометрия стопки ресурсов за спиной.
-const ICON_SIZE: float = 12.0
-const ICON_STEP: float = 6.0
-const ICON_BASE_Y: float = 0.0
+## Компактный бейдж рюкзака: иконка ресурса 9x9 + подпись количества «N/M»
+## над головой персонажа (вместо высокой стопки спрайтов за спиной).
+const ICON_SIZE: float = 9.0
+## Верх бейджа в координатах персонажа (над головой; спрайт 32x32 => голова на y = -16).
+const BADGE_Y_OFFSET: float = -35.0
+const BADGE_ICON_GAP: int = 2
+const BADGE_FONT_SIZE: int = 9
+const BADGE_TEXT_COLOR: Color = Color(1.0, 0.97, 0.85, 1.0)
+const BADGE_TEXT_OUTLINE_COLOR: Color = Color(0.0, 0.0, 0.0, 0.95)
+const BADGE_TEXT_OUTLINE_SIZE: int = 3
+const BADGE_BG_COLOR: Color = Color(0.06, 0.07, 0.09, 0.72)
+const BADGE_BORDER_COLOR: Color = Color(0.0, 0.0, 0.0, 0.85)
+const BADGE_PADDING: int = 2
+const BADGE_Z_INDEX: int = 4
 ## Покачивание при ходьбе: скорость фазы (рад/с), амплитуда (рад), плавный возврат.
 const WALK_BOB_SPEED: float = 12.0
 const WALK_BOB_ANGLE: float = 0.12
@@ -44,6 +54,15 @@ const GRENADE_SHOCKWAVE_FILL_COLOR: Color = Color(1.0, 0.45, 0.12, 0.45)
 const GRENADE_SHOCKWAVE_RING_COLOR: Color = Color(1.0, 0.30, 0.10, 0.95)
 const GRENADE_SHOCKWAVE_RING_WIDTH: float = 8.0
 const EXPLOSION_SOUND_DB: float = -2.0
+## Обгоревшее пятно на земле после взрыва гранаты: Polygon2D с z_index = -45,
+## плавно исчезает за SCORCH_FADE_TIME (15 с) через Tween.
+const SCORCH_Z_INDEX: int = -45
+const SCORCH_FADE_TIME: float = 15.0
+const SCORCH_RADIUS: float = 58.0
+const SCORCH_CORE_RADIUS: float = 34.0
+const SCORCH_SEGMENTS: int = 20
+const SCORCH_OUTER_COLOR: Color = Color(0.07, 0.06, 0.05, 0.55)
+const SCORCH_CORE_COLOR: Color = Color(0.03, 0.02, 0.02, 0.72)
 ## Здоровье и возрождение игрока.
 ## Точка возрождения у Костра (центр лагеря в Main.tscn — (0, 0)).
 const RESPAWN_POSITION: Vector2 = Vector2(80.0, 0.0)
@@ -159,6 +178,12 @@ var _drone_orbit_angle: float = 0.0
 var _drone_blink_time: float = 0.0
 ## Базовая X-координата якоря рюкзака (для зеркального переноса стопки за спину).
 var _backpack_origin_x: float = 0.0
+## Компактный бейдж рюкзака (создаётся лениво в _update_backpack_visuals).
+var _backpack_badge: PanelContainer = null
+var _backpack_badge_row: HBoxContainer = null
+var _backpack_badge_label: Label = null
+var _backpack_badge_icon: Control = null
+var _backpack_badge_icon_type: String = ""
 ## Счётчик успешных ударов добычи (каждый 3-й — критический).
 var _gather_hit_counter: int = 0
 ## Остаток паузы перед повторным «Рюкзак полон!», сек.
@@ -667,6 +692,7 @@ func throw_grenade() -> bool:
 			enemy.take_damage(GRENADE_DAMAGE)
 	_play_grenade_flash(center)
 	_play_explosion_shockwave(center)
+	_spawn_grenade_scorch(center)
 	SoundManager.play("explosion", EXPLOSION_SOUND_DB, 0.05)
 	# Тряска камеры для ощущения мощности взрыва.
 	_add_camera_shake(GRENADE_SHAKE_STRENGTH, GRENADE_SHAKE_TIME)
@@ -735,6 +761,40 @@ func _play_explosion_shockwave(center: Vector2) -> void:
 	tween.finished.connect(wave.queue_free)
 
 
+## Оставляет на земле тёмное обгоревшее пятно после взрыва гранаты:
+## Polygon2D (z_index = -45) с более тёмной сердцевиной, плавно гаснет за 15 с.
+func _spawn_grenade_scorch(center: Vector2) -> void:
+	if get_parent() == null or not is_inside_tree():
+		return
+	var phase: float = randf() * TAU
+	var scorch: Polygon2D = Polygon2D.new()
+	scorch.name = "GrenadeScorch"
+	scorch.z_index = SCORCH_Z_INDEX
+	scorch.z_as_relative = false
+	scorch.color = SCORCH_OUTER_COLOR
+	scorch.polygon = _make_scorch_points(SCORCH_RADIUS, phase)
+	var core: Polygon2D = Polygon2D.new()
+	core.name = "Core"
+	core.color = SCORCH_CORE_COLOR
+	core.polygon = _make_scorch_points(SCORCH_CORE_RADIUS, phase + 0.7)
+	scorch.add_child(core)
+	get_parent().add_child(scorch)
+	scorch.global_position = center
+	var tween: Tween = scorch.create_tween()
+	tween.tween_property(scorch, "modulate:a", 0.0, SCORCH_FADE_TIME).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	tween.tween_callback(scorch.queue_free)
+
+
+## Неровный «обгоревший» контур радиуса radius (процедурный шум, без текстур).
+func _make_scorch_points(radius: float, phase: float) -> PackedVector2Array:
+	var points: PackedVector2Array = PackedVector2Array()
+	for i in SCORCH_SEGMENTS:
+		var angle: float = TAU * float(i) / float(SCORCH_SEGMENTS)
+		var noise: float = sin(angle * 5.0 + phase) * 0.16 + cos(angle * 9.0 + phase * 1.7) * 0.10
+		points.append(Vector2.RIGHT.rotated(angle) * radius * (1.0 + noise))
+	return points
+
+
 ## Точки окружности радиуса radius для Polygon2D/Line2D.
 func _make_shockwave_circle(radius: float) -> PackedVector2Array:
 	var points: PackedVector2Array = PackedVector2Array()
@@ -801,33 +861,114 @@ func _setup_auto_fire_timer() -> Timer:
 	return timer
 
 
+## Обновляет компактный бейдж рюкзака над головой: иконка преобладающего ресурса
+## 9x9 и подпись «N/M» (вместо высокой стопки спрайтов за спиной).
 func _update_backpack_visuals() -> void:
 	if _backpack_anchor == null:
 		return
-	for child in _backpack_anchor.get_children():
-		child.queue_free()
-	for i in backpack.size():
-		var icon: Node2D = _make_icon(backpack[i])
-		icon.position = Vector2(0.0, ICON_BASE_Y - float(i) * ICON_STEP)
-		_backpack_anchor.add_child(icon)
+	_ensure_backpack_badge()
+	if _backpack_badge == null:
+		return
+	if backpack.is_empty():
+		_backpack_badge.visible = false
+		return
+	_backpack_badge.visible = true
+	var res_type: String = _dominant_backpack_type()
+	if res_type != _backpack_badge_icon_type:
+		_set_backpack_badge_icon(res_type)
+	_backpack_badge_label.text = "%d/%d" % [backpack.size(), max_capacity]
+	_layout_backpack_badge()
 
 
-## Спрайт-иконка, если назначена текстура; иначе цветной квадрат-плейсхолдер.
-## Иконка масштабируется под ICON_SIZE, чтобы 16x16 текстуры не перекрывали стопку.
-func _make_icon(res_type: String) -> Node2D:
+## Создаёт компактный бейдж (тёмная плашка + иконка + счётчик) один раз.
+func _ensure_backpack_badge() -> void:
+	if _backpack_badge != null and is_instance_valid(_backpack_badge):
+		return
+	if _backpack_anchor == null:
+		return
+	var panel: PanelContainer = PanelContainer.new()
+	panel.name = "BackpackBadge"
+	panel.z_index = BADGE_Z_INDEX
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var style: StyleBoxFlat = StyleBoxFlat.new()
+	style.bg_color = BADGE_BG_COLOR
+	style.border_color = BADGE_BORDER_COLOR
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(3)
+	style.content_margin_left = float(BADGE_PADDING)
+	style.content_margin_right = float(BADGE_PADDING)
+	style.content_margin_top = float(BADGE_PADDING)
+	style.content_margin_bottom = float(BADGE_PADDING)
+	panel.add_theme_stylebox_override("panel", style)
+	_backpack_badge_row = HBoxContainer.new()
+	_backpack_badge_row.name = "Row"
+	_backpack_badge_row.add_theme_constant_override("separation", BADGE_ICON_GAP)
+	_backpack_badge_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.add_child(_backpack_badge_row)
+	_backpack_badge_label = Label.new()
+	_backpack_badge_label.name = "Count"
+	_backpack_badge_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_backpack_badge_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_backpack_badge_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_backpack_badge_label.add_theme_font_size_override("font_size", BADGE_FONT_SIZE)
+	_backpack_badge_label.add_theme_color_override("font_color", BADGE_TEXT_COLOR)
+	_backpack_badge_label.add_theme_color_override("font_outline_color", BADGE_TEXT_OUTLINE_COLOR)
+	_backpack_badge_label.add_theme_constant_override("outline_size", BADGE_TEXT_OUTLINE_SIZE)
+	_backpack_badge_row.add_child(_backpack_badge_label)
+	panel.visible = false
+	_backpack_anchor.add_child(panel)
+	_backpack_badge = panel
+
+
+## Иконка ресурса 9x9 внутри бейджа: текстура или цветной квадрат-плейсхолдер.
+func _make_badge_icon(res_type: String) -> Control:
 	var texture: Texture2D = wood_icon if res_type == GameManager.RES_WOOD else scrap_icon
 	if texture != null:
-		var sprite: Sprite2D = Sprite2D.new()
+		var sprite: TextureRect = TextureRect.new()
+		sprite.name = "Icon"
 		sprite.texture = texture
-		var tex_size: Vector2 = texture.get_size()
-		if tex_size.x > 0.0:
-			sprite.scale = Vector2.ONE * (ICON_SIZE / tex_size.x)
+		sprite.custom_minimum_size = Vector2(ICON_SIZE, ICON_SIZE)
+		sprite.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		sprite.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		sprite.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		sprite.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		return sprite
-	var poly: Polygon2D = Polygon2D.new()
-	var half: float = ICON_SIZE * 0.5
-	poly.polygon = PackedVector2Array([
-		Vector2(-half, -half), Vector2(half, -half),
-		Vector2(half, half), Vector2(-half, half),
-	])
-	poly.color = WOOD_COLOR if res_type == GameManager.RES_WOOD else SCRAP_COLOR
-	return poly
+	var square: ColorRect = ColorRect.new()
+	square.name = "Icon"
+	square.color = WOOD_COLOR if res_type == GameManager.RES_WOOD else SCRAP_COLOR
+	square.custom_minimum_size = Vector2(ICON_SIZE, ICON_SIZE)
+	square.size = Vector2(ICON_SIZE, ICON_SIZE)
+	square.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	square.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return square
+
+
+## Меняет иконку бейджа при смене преобладающего типа ресурса.
+func _set_backpack_badge_icon(res_type: String) -> void:
+	_backpack_badge_icon_type = res_type
+	if _backpack_badge_icon != null and is_instance_valid(_backpack_badge_icon):
+		_backpack_badge_icon.queue_free()
+	_backpack_badge_icon = _make_badge_icon(res_type)
+	_backpack_badge_row.add_child(_backpack_badge_icon)
+	_backpack_badge_row.move_child(_backpack_badge_icon, 0)
+
+
+## Преобладающий тип ресурса в рюкзаке (при равенстве — дерево).
+func _dominant_backpack_type() -> String:
+	var wood_count: int = 0
+	for res in backpack:
+		if res == GameManager.RES_WOOD:
+			wood_count += 1
+	var scrap_count: int = backpack.size() - wood_count
+	if wood_count >= scrap_count:
+		return GameManager.RES_WOOD
+	return GameManager.RES_SCRAP
+
+
+## Ставит бейдж над головой по центру якоря (якорь уже зеркалится по X при развороте).
+func _layout_backpack_badge() -> void:
+	if _backpack_badge == null or _backpack_anchor == null:
+		return
+	_backpack_badge.reset_size()
+	var top_y: float = BADGE_Y_OFFSET - _backpack_anchor.position.y
+	_backpack_badge.position = Vector2(-_backpack_badge.size.x * 0.5, top_y)

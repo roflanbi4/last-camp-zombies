@@ -98,8 +98,11 @@ const RESCUABLE_SURVIVOR_GROUP: String = "rescuable_survivor"
 const INDICATOR_EDGE_MARGIN: float = 28.0
 const INDICATOR_ARROW_LENGTH: float = 14.0
 const INDICATOR_ARROW_HALF_WIDTH: float = 6.0
-const INDICATOR_FILL_COLOR: Color = Color(1.0, 0.78, 0.22, 0.95)
-const INDICATOR_OUTLINE_COLOR: Color = Color(0.35, 0.2, 0.0, 0.9)
+## Золотисто-жёлтая стрелка — сундук (LootCrate), ярко-зелёная — выживший (RescuableSurvivor).
+const INDICATOR_LOOT_CRATE_COLOR: Color = Color(1.0, 0.80, 0.15, 0.95)
+const INDICATOR_LOOT_CRATE_OUTLINE_COLOR: Color = Color(0.35, 0.20, 0.0, 0.9)
+const INDICATOR_SURVIVOR_COLOR: Color = Color(0.30, 1.0, 0.35, 0.95)
+const INDICATOR_SURVIVOR_OUTLINE_COLOR: Color = Color(0.02, 0.26, 0.05, 0.9)
 const INDICATOR_OUTLINE_WIDTH: float = 1.5
 ## Мини-туториал первого дня: пунктирная стрелка от игрока к цели на земле.
 const TUTORIAL_WOOD_NODE_GROUP: String = "wood_node"
@@ -185,6 +188,9 @@ var _campfire_bound: bool = false
 var _indicator_layer: Control = null
 var _indicator_positions: Array[Vector2] = []
 var _indicator_directions: Array[Vector2] = []
+## Цвета заливки/обводки стрелок (параллельно позициям и направлениям).
+var _indicator_fill_colors: Array[Color] = []
+var _indicator_outline_colors: Array[Color] = []
 ## Слой и состояние мини-туториала 1-го дня.
 var _tutorial_layer: Control = null
 var _tutorial_enabled: bool = true
@@ -618,6 +624,8 @@ func _refresh_offscreen_indicators() -> void:
 		return
 	_indicator_positions.clear()
 	_indicator_directions.clear()
+	_indicator_fill_colors.clear()
+	_indicator_outline_colors.clear()
 	var viewport: Viewport = get_viewport()
 	if viewport == null:
 		return
@@ -625,14 +633,14 @@ func _refresh_offscreen_indicators() -> void:
 	var view_size: Vector2 = viewport.get_visible_rect().size
 	if view_size.x <= 0.0 or view_size.y <= 0.0:
 		return
-	_collect_offscreen(LOOT_CRATE_GROUP, canvas_xform, view_size)
-	_collect_offscreen(RESCUABLE_SURVIVOR_GROUP, canvas_xform, view_size)
+	_collect_offscreen(LOOT_CRATE_GROUP, canvas_xform, view_size, INDICATOR_LOOT_CRATE_COLOR, INDICATOR_LOOT_CRATE_OUTLINE_COLOR)
+	_collect_offscreen(RESCUABLE_SURVIVOR_GROUP, canvas_xform, view_size, INDICATOR_SURVIVOR_COLOR, INDICATOR_SURVIVOR_OUTLINE_COLOR)
 	_indicator_layer.queue_redraw()
 
 
 ## Собирает объекты группы, находящиеся за пределами экрана, и считает для них
-## точку у края экрана и направление стрелки.
-func _collect_offscreen(group: String, canvas_xform: Transform2D, view_size: Vector2) -> void:
+## точку у края экрана, направление стрелки и цвета её заливки/обводки.
+func _collect_offscreen(group: String, canvas_xform: Transform2D, view_size: Vector2, fill_color: Color, outline_color: Color) -> void:
 	for node in get_tree().get_nodes_in_group(group):
 		if not node is Node2D:
 			continue
@@ -649,6 +657,8 @@ func _collect_offscreen(group: String, canvas_xform: Transform2D, view_size: Vec
 		var dir: Vector2 = to_target.normalized()
 		_indicator_positions.append(_edge_point(center, dir, view_size))
 		_indicator_directions.append(dir)
+		_indicator_fill_colors.append(fill_color)
+		_indicator_outline_colors.append(outline_color)
 
 
 func _is_on_screen(screen_pos: Vector2, view_size: Vector2) -> bool:
@@ -666,22 +676,25 @@ func _edge_point(center: Vector2, dir: Vector2, view_size: Vector2) -> Vector2:
 	return center + dir * t
 
 
-## Рисует компактные оранжево-жёлтые треугольные стрелки в точках у края экрана.
+## Рисует компактные треугольные стрелки в точках у края экрана: золотисто-жёлтые
+## для сундуков и ярко-зелёные для выживших (цвета берутся из параллельных массивов).
 func _draw_offscreen_indicators() -> void:
 	if _indicator_layer == null:
 		return
 	for i in _indicator_positions.size():
 		var pos: Vector2 = _indicator_positions[i]
 		var dir: Vector2 = _indicator_directions[i]
+		var fill_color: Color = _indicator_fill_colors[i] if i < _indicator_fill_colors.size() else INDICATOR_LOOT_CRATE_COLOR
+		var outline_color: Color = _indicator_outline_colors[i] if i < _indicator_outline_colors.size() else INDICATOR_LOOT_CRATE_OUTLINE_COLOR
 		var perp: Vector2 = dir.orthogonal()
 		var tip: Vector2 = pos + dir * INDICATOR_ARROW_LENGTH
 		var base_center: Vector2 = pos - dir * (INDICATOR_ARROW_LENGTH * 0.35)
 		var left: Vector2 = base_center + perp * INDICATOR_ARROW_HALF_WIDTH
 		var right: Vector2 = base_center - perp * INDICATOR_ARROW_HALF_WIDTH
 		var triangle: PackedVector2Array = PackedVector2Array([tip, left, right])
-		_indicator_layer.draw_colored_polygon(triangle, INDICATOR_FILL_COLOR)
+		_indicator_layer.draw_colored_polygon(triangle, fill_color)
 		var outline: PackedVector2Array = PackedVector2Array([tip, left, right, tip])
-		_indicator_layer.draw_polyline(outline, INDICATOR_OUTLINE_COLOR, INDICATOR_OUTLINE_WIDTH, true)
+		_indicator_layer.draw_polyline(outline, outline_color, INDICATOR_OUTLINE_WIDTH, true)
 
 
 # --- Мини-туториал 1-го дня -------------------------------------------------

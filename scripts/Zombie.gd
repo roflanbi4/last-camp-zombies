@@ -86,6 +86,15 @@ const ACID_SHOT_SEGMENTS: int = 10
 const ACID_SHOT_COLOR: Color = Color(0.45, 1.0, 0.3, 0.95)
 const ACID_SHOT_Z_INDEX: int = 12
 const ACID_SHOT_OFFSET: Vector2 = Vector2(0.0, -6.0)
+## Крошечный след гибели зомби на земле: тёмное пиксельное пятно с косточкой,
+## z = -44 (над поляной и обгоревшими пятнами), плавно гаснет за 4 сек.
+const DEATH_MARK_Z_INDEX: int = -44
+const DEATH_MARK_FADE_TIME: float = 4.0
+const DEATH_MARK_OFFSET: Vector2 = Vector2(0.0, 6.0)
+const DEATH_MARK_SPOT_SIZE: Vector2 = Vector2(6.0, 3.0)
+const DEATH_MARK_BONE_SIZE: Vector2 = Vector2(4.0, 1.0)
+const DEATH_MARK_SPOT_COLOR: Color = Color(0.22, 0.05, 0.05, 0.75)
+const DEATH_MARK_BONE_COLOR: Color = Color(0.86, 0.83, 0.70, 0.90)
 
 ## Компактная полоска HP над зомби (создаётся программно в _ready).
 const HP_BAR_WIDTH: float = 24.0
@@ -578,8 +587,46 @@ func _die() -> void:
 	collision_mask = 0
 	set_physics_process(false)
 	_award_gears()
+	_spawn_death_mark()
 	died.emit()
 	queue_free()
+
+
+## Оставляет на земле крошечное пиксельное пятно с косточкой (z_index = -44),
+## плавно исчезающее за DEATH_MARK_FADE_TIME (4 с) через Tween.
+func _spawn_death_mark() -> void:
+	var parent: Node = get_parent()
+	if parent == null or not is_instance_valid(parent) or not parent.is_inside_tree():
+		return
+	var mark: Node2D = Node2D.new()
+	mark.name = "DeathMark"
+	mark.z_index = DEATH_MARK_Z_INDEX
+	mark.z_as_relative = false
+	mark.scale = Vector2.ONE * clampf(_type_scale, 1.0, 1.8)
+	var spot: ColorRect = _make_death_mark_rect("Spot", -DEATH_MARK_SPOT_SIZE * 0.5, DEATH_MARK_SPOT_SIZE, DEATH_MARK_SPOT_COLOR)
+	mark.add_child(spot)
+	var bone: ColorRect = _make_death_mark_rect(
+		"Bone", Vector2(-DEATH_MARK_BONE_SIZE.x * 0.5, -3.0), DEATH_MARK_BONE_SIZE, DEATH_MARK_BONE_COLOR)
+	mark.add_child(bone)
+	var knob: ColorRect = _make_death_mark_rect(
+		"BoneKnob", Vector2(-DEATH_MARK_BONE_SIZE.x * 0.5 - 1.0, -4.0), Vector2(2.0, 3.0), DEATH_MARK_BONE_COLOR)
+	mark.add_child(knob)
+	parent.add_child(mark)
+	mark.global_position = global_position + DEATH_MARK_OFFSET
+	var tween: Tween = mark.create_tween()
+	tween.tween_property(mark, "modulate:a", 0.0, DEATH_MARK_FADE_TIME).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	tween.tween_callback(mark.queue_free)
+
+
+## Пиксельный прямоугольник следа гибели (ColorRect, не перехватывает мышь).
+func _make_death_mark_rect(node_name: String, rect_position: Vector2, rect_size: Vector2, color: Color) -> ColorRect:
+	var rect: ColorRect = ColorRect.new()
+	rect.name = node_name
+	rect.position = rect_position
+	rect.size = rect_size
+	rect.color = color
+	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return rect
 
 
 ## Спавнит физические шестерёнки на земле: 20% шанс за обычного зомби,

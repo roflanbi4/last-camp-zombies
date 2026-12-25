@@ -69,13 +69,47 @@ const SPARK_RAMP_COLORS: Array[Color] = [
 ## z_index = -50: выше фона земли (-100), но ниже объектов базы.
 const GROUND_PATCH_Z_INDEX: int = -50
 const GROUND_PATCH_RADIUS: float = 230.0
-const GROUND_PATCH_SEGMENTS: int = 40
-## Три концентрических кольца тёплого коричневого цвета с мягкой прозрачностью
-## и неровным органичным краем — вытоптанная поляна вокруг костра (радиус 230 px).
+const GROUND_PATCH_SEGMENTS: int = 32
+## Чёткий тёмный пиксельный контур по краю поляны: ширина и цвет.
+const GROUND_PATCH_OUTLINE_COLOR: Color = Color(0.10, 0.07, 0.04, 0.78)
+const GROUND_PATCH_OUTLINE_WIDTH: float = 5.0
+## Шаг сетки, к которому привязываются вершины (пиксельный «ступенчатый» край).
+const GROUND_PATCH_PIXEL_SNAP: float = 4.0
+## Три концентрических кольца тёплого коричневого цвета — вытоптанная поляна
+## вокруг костра (радиус 230 px). Альфа повышена для контраста с тёмным лесом.
 const GROUND_PATCH_RINGS: Array = [
-	{"radius": GROUND_PATCH_RADIUS, "color": Color(0.33, 0.25, 0.17, 0.16)},
-	{"radius": 185.0, "color": Color(0.37, 0.28, 0.19, 0.22)},
-	{"radius": 140.0, "color": Color(0.42, 0.32, 0.21, 0.30)},
+	{"radius": GROUND_PATCH_RADIUS, "color": Color(0.29, 0.21, 0.13, 0.44)},
+	{"radius": 185.0, "color": Color(0.36, 0.26, 0.16, 0.58)},
+	{"radius": 140.0, "color": Color(0.45, 0.33, 0.20, 0.70)},
+]
+
+## 4 декоративных столба-фонаря по углам базы (радиус ~215 px): тёплые PointLight2D
+## обозначают границы безопасной зоны лагеря.
+const LAMPS_NODE_NAME: String = "BaseLamps"
+const LAMP_RADIUS: float = 215.0
+const LAMP_ANGLES_DEG: Array[float] = [45.0, 135.0, 225.0, 315.0]
+## Слой фонарей: над поляной и фоном-декором (-10), но под персонажами и постройками (0).
+const LAMP_Z_INDEX: int = -4
+const LAMP_POST_WIDTH: float = 4.0
+const LAMP_POST_HEIGHT: float = 24.0
+const LAMP_POST_COLOR: Color = Color(0.27, 0.19, 0.12, 1.0)
+const LAMP_POST_BASE_COLOR: Color = Color(0.18, 0.12, 0.08, 1.0)
+const LAMP_FRAME_COLOR: Color = Color(0.16, 0.12, 0.09, 1.0)
+const LAMP_LANTERN_SIZE: float = 6.0
+const LAMP_LANTERN_COLOR: Color = Color(1.0, 0.82, 0.40, 1.0)
+const LAMP_LANTERN_CORE_COLOR: Color = Color(1.0, 0.97, 0.80, 1.0)
+const LAMP_SHADOW_COLOR: Color = Color(0.0, 0.0, 0.0, 0.35)
+## Тёплый свет фонаря: радиус ~46 px (64 * 1.45 / 2), аддитивный режим.
+const LAMP_LIGHT_COLOR: Color = Color(1.0, 0.70, 0.35, 1.0)
+const LAMP_LIGHT_ENERGY: float = 0.85
+const LAMP_LIGHT_TEXTURE_SIZE: int = 64
+const LAMP_LIGHT_TEXTURE_SCALE: float = 1.45
+const LAMP_LIGHT_GRADIENT_STOPS: Array = [
+	[0.0, 1.0],
+	[0.35, 0.70],
+	[0.65, 0.32],
+	[0.85, 0.10],
+	[1.0, 0.0],
 ]
 
 ## Максимальный запас прочности костра.
@@ -115,8 +149,10 @@ func _ready() -> void:
 		(get_parent() as Node2D).y_sort_enabled = true
 	if _visual != null:
 		_base_visual_position = _visual.position
-	_build_ground_patch()
+	# Сид задаём до постройки поляны: край каждый раз разный, но контур и кольца совпадают.
 	_ground_seed = randf_range(0.0, TAU)
+	_build_ground_patch()
+	_build_base_lamps()
 	_build_halo()
 	_build_sparks()
 	# Мета-бонус HP из GameManager (campfire_hp_lvl) применяется к забегу.
@@ -235,6 +271,12 @@ func _build_ground_patch() -> void:
 	var patch: Node2D = Node2D.new()
 	patch.name = "TrampledGround"
 	patch.z_index = GROUND_PATCH_Z_INDEX
+	# Тёмный контур-обводка по краю поляны: чёткая пиксельная граница безопасной зоны.
+	var outline: Polygon2D = Polygon2D.new()
+	outline.name = "Edge"
+	outline.polygon = _make_organic_points(GROUND_PATCH_RADIUS + GROUND_PATCH_OUTLINE_WIDTH)
+	outline.color = GROUND_PATCH_OUTLINE_COLOR
+	patch.add_child(outline)
 	for ring in GROUND_PATCH_RINGS:
 		var data: Dictionary = ring as Dictionary
 		var circle: Polygon2D = Polygon2D.new()
@@ -258,8 +300,83 @@ func _make_organic_points(radius: float) -> PackedVector2Array:
 		noise += cos(angle * 13.0 + _ground_seed * 0.7) * 0.08
 		noise += sin(angle * 3.0 + _ground_seed * 1.3) * 0.05
 		var r: float = radius * (1.0 + noise)
-		points.append(Vector2.RIGHT.rotated(angle) * r)
+		var point: Vector2 = Vector2.RIGHT.rotated(angle) * r
+		# Привязка к пиксельной сетке даёт чёткий ступенчатый край поляны.
+		point.x = snappedf(point.x, GROUND_PATCH_PIXEL_SNAP)
+		point.y = snappedf(point.y, GROUND_PATCH_PIXEL_SNAP)
+		points.append(point)
 	return points
+
+
+## Создаёт 4 декоративных столба-фонаря на углах базы (радиус ~215 px) с тёплым
+## PointLight2D. Кладётся в родителя (как и поляна), чтобы не зависеть от костра.
+func _build_base_lamps() -> void:
+	var lamps_parent: Node = get_parent()
+	if lamps_parent == null:
+		return
+	if lamps_parent.has_node(LAMPS_NODE_NAME):
+		return
+	var lamps: Node2D = Node2D.new()
+	lamps.name = LAMPS_NODE_NAME
+	lamps.z_index = LAMP_Z_INDEX
+	var light_texture: GradientTexture2D = _make_lamp_light_texture()
+	for angle_deg in LAMP_ANGLES_DEG:
+		lamps.add_child(_make_lamp_post(deg_to_rad(angle_deg), light_texture))
+	lamps.position = position
+	# Родитель в _ready ещё занят настройкой детей — добавляем отложенно.
+	lamps_parent.add_child.call_deferred(lamps)
+
+
+## Один столб-фонарь: тень, основание, столб, корпус с тёплой линзой и PointLight2D.
+func _make_lamp_post(angle_rad: float, light_texture: Texture2D) -> Node2D:
+	var post: Node2D = Node2D.new()
+	post.name = "BaseLamp"
+	post.position = Vector2.RIGHT.rotated(angle_rad) * LAMP_RADIUS
+	post.add_child(_make_lamp_rect("Shadow", Vector2(-7.0, -2.0), Vector2(14.0, 4.0), LAMP_SHADOW_COLOR))
+	post.add_child(_make_lamp_rect("Base", Vector2(-4.0, -3.0), Vector2(8.0, 4.0), LAMP_POST_BASE_COLOR))
+	post.add_child(_make_lamp_rect(
+		"Pole", Vector2(-LAMP_POST_WIDTH * 0.5, -LAMP_POST_HEIGHT),
+		Vector2(LAMP_POST_WIDTH, LAMP_POST_HEIGHT), LAMP_POST_COLOR))
+	# Корпус фонаря расположен на верхушке столба.
+	var lantern_y: float = -LAMP_POST_HEIGHT - 10.0
+	post.add_child(_make_lamp_rect("Frame", Vector2(-5.0, lantern_y), Vector2(10.0, 10.0), LAMP_FRAME_COLOR))
+	post.add_child(_make_lamp_rect(
+		"Lantern", Vector2(-3.0, lantern_y + 2.0), Vector2(LAMP_LANTERN_SIZE, LAMP_LANTERN_SIZE), LAMP_LANTERN_COLOR))
+	post.add_child(_make_lamp_rect("LanternCore", Vector2(-1.0, lantern_y + 4.0), Vector2(2.0, 2.0), LAMP_LANTERN_CORE_COLOR))
+	post.add_child(_make_lamp_rect("Cap", Vector2(-6.0, lantern_y - 3.0), Vector2(12.0, 3.0), LAMP_FRAME_COLOR))
+	var light: PointLight2D = PointLight2D.new()
+	light.name = "Light"
+	light.texture = light_texture
+	light.color = LAMP_LIGHT_COLOR
+	light.energy = LAMP_LIGHT_ENERGY
+	light.texture_scale = LAMP_LIGHT_TEXTURE_SCALE
+	light.blend_mode = Light2D.BLEND_MODE_ADD
+	light.position = Vector2(0.0, lantern_y + 5.0)
+	post.add_child(light)
+	return post
+
+
+## Пиксельный прямоугольник фонаря (ColorRect, не перехватывает мышь).
+func _make_lamp_rect(node_name: String, rect_position: Vector2, rect_size: Vector2, color: Color) -> ColorRect:
+	var rect: ColorRect = ColorRect.new()
+	rect.name = node_name
+	rect.position = rect_position
+	rect.size = rect_size
+	rect.color = color
+	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return rect
+
+
+## Радиальная текстура света фонаря (белый градиент с alpha = 0 на краю).
+func _make_lamp_light_texture() -> GradientTexture2D:
+	var texture: GradientTexture2D = GradientTexture2D.new()
+	texture.gradient = _make_alpha_gradient(LAMP_LIGHT_GRADIENT_STOPS)
+	texture.width = LAMP_LIGHT_TEXTURE_SIZE
+	texture.height = LAMP_LIGHT_TEXTURE_SIZE
+	texture.fill = GradientTexture2D.FILL_RADIAL
+	texture.fill_from = Vector2(0.5, 0.5)
+	texture.fill_to = Vector2(1.0, 0.5)
+	return texture
 
 
 ## Применяет урон. Значения <= 0 и повторный урон после разрушения игнорируются.

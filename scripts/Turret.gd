@@ -60,6 +60,34 @@ const MUZZLE_LIGHT_GRADIENT_STOPS: Array = [
 	[0.85, 0.10],
 	[1.0, 0.0],
 ]
+## Постоянная подсветка построенной турели (PointLight2D, радиус ~45 px):
+## тёплый оранжевый для пулемёта, голубовато-синий для огнемёта.
+const BODY_LIGHT_TEXTURE_SIZE: int = 64
+const BODY_LIGHT_TEXTURE_SCALE: float = 1.4
+const BODY_LIGHT_ENERGY: float = 0.80
+const BODY_LIGHT_OFFSET: Vector2 = Vector2(0.0, -4.0)
+const MACHINEGUN_LIGHT_COLOR: Color = Color(1.0, 0.55, 0.20, 1.0)
+const FLAMETHROWER_LIGHT_COLOR: Color = Color(0.35, 0.65, 1.0, 1.0)
+const BODY_LIGHT_GRADIENT_STOPS: Array = [
+	[0.0, 1.0],
+	[0.35, 0.70],
+	[0.65, 0.32],
+	[0.85, 0.10],
+	[1.0, 0.0],
+]
+## Гильзы пулемёта: жёлтый пиксель 2x1, вылетает вбок, падает на землю
+## и плавно исчезает через SHELL_LIFETIME (2 сек).
+const SHELL_SIZE: Vector2 = Vector2(2.0, 1.0)
+const SHELL_COLOR: Color = Color(0.96, 0.82, 0.28, 1.0)
+const SHELL_Z_INDEX: int = 4
+const SHELL_LIFETIME: float = 2.0
+const SHELL_FALL_TIME: float = 0.3
+const SHELL_FADE_TIME: float = 0.3
+const SHELL_START_FORWARD: float = 6.0
+const SHELL_START_SIDE: float = 5.0
+const SHELL_EJECT_DISTANCE: float = 13.0
+const SHELL_DROP_DISTANCE: float = 9.0
+const SHELL_SPIN_ANGLE: float = 2.2
 
 var _fire_timer: Timer = null
 var _target: Node2D = null
@@ -73,6 +101,8 @@ var _recoil_tween: Tween = null
 ## Вспышка света у дула (создаётся программно в _ready).
 var _muzzle_light: PointLight2D = null
 var _muzzle_light_tween: Tween = null
+## Постоянная подсветка турели (создаётся программно в _ready).
+var _body_light: PointLight2D = null
 
 @onready var _head: Node2D = get_node_or_null("Head") as Node2D
 @onready var _muzzle: Node2D = get_node_or_null("Muzzle") as Node2D
@@ -81,6 +111,7 @@ var _muzzle_light_tween: Tween = null
 func _ready() -> void:
 	_fire_timer = _setup_fire_timer()
 	_build_muzzle_light()
+	_build_body_light()
 	if _head != null:
 		_head_base_position = _head.position
 		_head.rotation = BASE_AIM_ANGLE
@@ -158,6 +189,7 @@ func _fire_machinegun() -> void:
 	SoundManager.play("shoot", MACHINEGUN_SOUND_DB)
 	_play_muzzle_flash()
 	_play_recoil()
+	_spawn_shell_casing()
 
 
 ## Огнемёт: наносит урон всем врагам в конусе перед стволом в радиусе атаки.
@@ -258,10 +290,43 @@ func _build_muzzle_light() -> void:
 		_muzzle_light = get_node("MuzzleLight") as PointLight2D
 		if _muzzle_light != null:
 			return
+	_muzzle_light = PointLight2D.new()
+	_muzzle_light.name = "MuzzleLight"
+	_muzzle_light.texture = _make_radial_light_texture(MUZZLE_LIGHT_TEXTURE_SIZE, MUZZLE_LIGHT_GRADIENT_STOPS)
+	_muzzle_light.color = MUZZLE_LIGHT_COLOR
+	_muzzle_light.energy = 0.0
+	_muzzle_light.texture_scale = MUZZLE_LIGHT_TEXTURE_SCALE
+	_muzzle_light.blend_mode = Light2D.BLEND_MODE_ADD
+	_muzzle_light.enabled = false
+	add_child(_muzzle_light)
+
+
+## Создаёт постоянную подсветку турели (PointLight2D, радиус ~45 px):
+## тёплый оранжевый для пулемёта, голубовато-синий для огнемёта.
+func _build_body_light() -> void:
+	if _body_light != null and is_instance_valid(_body_light):
+		return
+	if has_node("BodyLight"):
+		_body_light = get_node("BodyLight") as PointLight2D
+		if _body_light != null:
+			return
+	_body_light = PointLight2D.new()
+	_body_light.name = "BodyLight"
+	_body_light.texture = _make_radial_light_texture(BODY_LIGHT_TEXTURE_SIZE, BODY_LIGHT_GRADIENT_STOPS)
+	_body_light.color = FLAMETHROWER_LIGHT_COLOR if turret_type == "flamethrower" else MACHINEGUN_LIGHT_COLOR
+	_body_light.energy = BODY_LIGHT_ENERGY
+	_body_light.texture_scale = BODY_LIGHT_TEXTURE_SCALE
+	_body_light.blend_mode = Light2D.BLEND_MODE_ADD
+	_body_light.position = BODY_LIGHT_OFFSET
+	add_child(_body_light)
+
+
+## Радиальная текстура света (белый градиент по точкам [offset, alpha], alpha = 0 на краю).
+func _make_radial_light_texture(size: int, stops: Array) -> GradientTexture2D:
 	var gradient: Gradient = Gradient.new()
 	gradient.set_color(0, Color(1.0, 1.0, 1.0, 1.0))
 	gradient.set_color(1, Color(1.0, 1.0, 1.0, 0.0))
-	for stop in MUZZLE_LIGHT_GRADIENT_STOPS:
+	for stop in stops:
 		var data: Array = stop as Array
 		var offset: float = float(data[0])
 		if offset <= 0.0 or offset >= 1.0:
@@ -269,20 +334,44 @@ func _build_muzzle_light() -> void:
 		gradient.add_point(offset, Color(1.0, 1.0, 1.0, float(data[1])))
 	var texture: GradientTexture2D = GradientTexture2D.new()
 	texture.gradient = gradient
-	texture.width = MUZZLE_LIGHT_TEXTURE_SIZE
-	texture.height = MUZZLE_LIGHT_TEXTURE_SIZE
+	texture.width = size
+	texture.height = size
 	texture.fill = GradientTexture2D.FILL_RADIAL
 	texture.fill_from = Vector2(0.5, 0.5)
 	texture.fill_to = Vector2(1.0, 0.5)
-	_muzzle_light = PointLight2D.new()
-	_muzzle_light.name = "MuzzleLight"
-	_muzzle_light.texture = texture
-	_muzzle_light.color = MUZZLE_LIGHT_COLOR
-	_muzzle_light.energy = 0.0
-	_muzzle_light.texture_scale = MUZZLE_LIGHT_TEXTURE_SCALE
-	_muzzle_light.blend_mode = Light2D.BLEND_MODE_ADD
-	_muzzle_light.enabled = false
-	add_child(_muzzle_light)
+	return texture
+
+
+## Спавнит жёлтую пиксельную гильзу (ColorRect 2x1), вылетающую вбок от ствола:
+## падает на землю (Tween) и плавно исчезает через SHELL_LIFETIME (2 сек).
+func _spawn_shell_casing() -> void:
+	if not is_inside_tree():
+		return
+	var casing_parent: Node = _spawn_bullet_parent()
+	if casing_parent == null:
+		return
+	var dir: Vector2 = _facing.normalized() if _facing.length_squared() > 0.0001 else Vector2.UP
+	var side: float = 1.0 if randf() < 0.5 else -1.0
+	var perp: Vector2 = dir.orthogonal() * side
+	var start_pos: Vector2 = global_position + dir * SHELL_START_FORWARD + perp * SHELL_START_SIDE
+	var casing: ColorRect = ColorRect.new()
+	casing.name = "ShellCasing"
+	casing.color = SHELL_COLOR
+	casing.size = SHELL_SIZE
+	casing.pivot_offset = SHELL_SIZE * 0.5
+	casing.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	casing.z_index = SHELL_Z_INDEX
+	casing_parent.add_child(casing)
+	casing.global_position = start_pos
+	var ground_pos: Vector2 = start_pos + perp * SHELL_EJECT_DISTANCE + Vector2(0.0, SHELL_DROP_DISTANCE)
+	var tween: Tween = casing.create_tween()
+	tween.set_parallel(true)
+	tween.tween_property(casing, "global_position", ground_pos, SHELL_FALL_TIME).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tween.tween_property(casing, "rotation", SHELL_SPIN_ANGLE * side, SHELL_FALL_TIME)
+	tween.set_parallel(false)
+	tween.tween_interval(maxf(SHELL_LIFETIME - SHELL_FALL_TIME - SHELL_FADE_TIME, 0.0))
+	tween.tween_property(casing, "modulate:a", 0.0, SHELL_FADE_TIME)
+	tween.tween_callback(casing.queue_free)
 
 
 ## Вспыхивает светом у дула на MUZZLE_LIGHT_TIME и плавно гасит его.
