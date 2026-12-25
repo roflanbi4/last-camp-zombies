@@ -22,11 +22,20 @@ const SPAWN_RADIUS: float = 650.0
 const SPAWN_INTERVAL: float = 0.6
 ## Базовое количество врагов в волне.
 const COUNT_BASE: int = 5
-## Прибавка врагов за каждую ночь.
-const COUNT_PER_WAVE: int = 4
+## Прибавка врагов за каждую ночь (базовая, до множителя агрессивности).
+const COUNT_PER_WAVE: float = 4.0
+## Баланс (Пакет 4): +15% к прибавке численности за каждую следующую волну,
+## чтобы давление на базу росло агрессивнее (4.0 -> 4.6 зомби за волну).
+const COUNT_GROWTH_MULTIPLIER: float = 1.15
 ## Доли runner/spitter от общего числа (fraktions).
 const RUNNER_RATIO: float = 0.25
 const SPITTER_RATIO: float = 0.15
+## Новые типы (Пакет 4): зомби-горожанка (быстрая, со 2-й волны) и
+## зомби-оборотень (крепкий, с рывком вблизи, с 4-й волны). Доли — от общего числа.
+const GIRL_UNLOCK_WAVE: int = 2
+const WEREWOLF_UNLOCK_WAVE: int = 4
+const GIRL_RATIO: float = 0.2
+const WEREWOLF_RATIO: float = 0.15
 ## «Кислотный дождь» (ночной модификатор): множитель числа плевунов в волне.
 const ACID_RAIN_SPITTER_MULTIPLIER: float = 2.5
 ## Ночи, с которых открываются типы.
@@ -77,16 +86,23 @@ func _on_day_started(_day: int) -> void:
 		_spawn_timer.stop()
 
 
-## Формирует состав волны: total = 5 + wave * 4 с добавлением новых типов.
+## Формирует состав волны: total = 5 + wave * 4.6 (рост численности +15% за волну)
+## с добавлением новых типов (girl со 2-й ночи, werewolf с 4-й).
 func _build_wave(wave: int) -> void:
 	_spawn_queue.clear()
-	var total: int = COUNT_BASE + wave * COUNT_PER_WAVE
+	var total: int = COUNT_BASE + int(round(float(wave) * COUNT_PER_WAVE * COUNT_GROWTH_MULTIPLIER))
 	var runner_count: int = 0
 	var spitter_count: int = 0
+	var girl_count: int = 0
+	var werewolf_count: int = 0
 	# «Кислотный дождь»: плевунов заметно больше и они появляются уже с 3-й ночи.
 	var acid_rain: bool = DayNightManager.has_night_modifier(DayNightManager.NIGHT_MODIFIER_ACID_RAIN)
+	if wave >= GIRL_UNLOCK_WAVE:
+		girl_count = int(floor(float(total) * GIRL_RATIO))
 	if wave >= RUNNER_UNLOCK_WAVE:
 		runner_count = int(floor(float(total) * RUNNER_RATIO))
+	if wave >= WEREWOLF_UNLOCK_WAVE:
+		werewolf_count = int(floor(float(total) * WEREWOLF_RATIO))
 	if wave >= SPITTER_UNLOCK_WAVE or acid_rain:
 		var spitter_mult: float = ACID_RAIN_SPITTER_MULTIPLIER if acid_rain else 1.0
 		spitter_count = int(floor(float(total) * SPITTER_RATIO * spitter_mult))
@@ -96,11 +112,16 @@ func _build_wave(wave: int) -> void:
 	if brute_count > 0 and wave >= NECROMANCER_UNLOCK_WAVE:
 		brute_count = 0
 		necromancer_count = 1
-	var walker_count: int = maxi(total - runner_count - spitter_count - brute_count - necromancer_count, 0)
+	var walker_count: int = maxi(
+		total - runner_count - spitter_count - girl_count - werewolf_count - brute_count - necromancer_count, 0)
 	for _i in walker_count:
 		_spawn_queue.append("walker")
+	for _i in girl_count:
+		_spawn_queue.append("girl")
 	for _i in runner_count:
 		_spawn_queue.append("runner")
+	for _i in werewolf_count:
+		_spawn_queue.append("werewolf")
 	for _i in spitter_count:
 		_spawn_queue.append("spitter")
 	for _i in brute_count:
@@ -143,6 +164,9 @@ func _spawn_zombie(type: String) -> void:
 	_spawn_container().add_child(instance)
 	if instance is Node2D:
 		(instance as Node2D).global_position = _random_spawn_position()
+	# Рычание при спавне (общий кулдаун 2.5 с в Zombie, чтобы не спамило).
+	if instance is Zombie:
+		(instance as Zombie).play_spawn_groan()
 	# Босс-громила появился на поле — предупреждаем игрока (HUD показывает плашку).
 	if type == "brute":
 		boss_spawned.emit()
@@ -165,6 +189,7 @@ func spawn_summon(type: String, wave: int, world_pos: Vector2) -> Zombie:
 	_spawn_container().add_child(instance)
 	var zombie: Zombie = instance as Zombie
 	zombie.global_position = world_pos
+	zombie.play_spawn_groan()
 	return zombie
 
 

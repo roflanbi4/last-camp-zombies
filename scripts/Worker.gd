@@ -41,7 +41,10 @@ const BADGE_TEXT_OUTLINE_SIZE: int = 3
 const BADGE_BG_COLOR: Color = Color(0.06, 0.07, 0.09, 0.72)
 const BADGE_BORDER_COLOR: Color = Color(0.0, 0.0, 0.0, 0.85)
 const BADGE_PADDING: int = 2
-const BADGE_Z_INDEX: int = 4
+## Слой отрисовки плашки рюкзака: 0 относительно корня Worker (z_as_relative = true).
+## Плашка должна Y-сортироваться вместе с рабочим и скрываться за кронами деревьев,
+## поэтому никакого z_index > 0 (он бы поднял её поверх деревьев с z = 0).
+const BADGE_Z_INDEX: int = 0
 ## Покачивание при ходьбе: скорость фазы (рад/с), амплитуда (рад), плавный возврат.
 const WALK_BOB_SPEED: float = 10.0
 const WALK_BOB_ANGLE: float = 0.12
@@ -489,6 +492,7 @@ func _ensure_backpack_badge() -> void:
 		return
 	var panel: PanelContainer = PanelContainer.new()
 	panel.name = "BackpackBadge"
+	panel.z_as_relative = true
 	panel.z_index = BADGE_Z_INDEX
 	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var style: StyleBoxFlat = StyleBoxFlat.new()

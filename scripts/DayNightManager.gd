@@ -64,6 +64,22 @@ const NIGHT_MODIFIER_INFO: Dictionary = {
 	},
 }
 
+## --- Погодные эффекты (Пакет 4) ---------------------------------------------
+## Случайная погода при смене суток (шанс WEATHER_CHANCE = 40%):
+##  • ночью (NIGHT)  — «Ночной дождь»: косые полупрозрачные капли + синее затемнение;
+##  • днём (DAY)     — «Утренний туман»: мягкие плывущие слои тумана по краям экрана.
+## DUSK всегда без погоды. Отрисовку выполняет GameHUD (CanvasLayer поверх мира).
+const WEATHER_NONE: String = ""
+const WEATHER_NIGHT_RAIN: String = "night_rain"
+const WEATHER_MORNING_FOG: String = "morning_fog"
+## Шанс, что при смене суток включится погода (0..1).
+const WEATHER_CHANCE: float = 0.4
+## Тексты для возможных плашек/подсказок HUD (по id погоды).
+const WEATHER_INFO: Dictionary = {
+	WEATHER_NIGHT_RAIN: {"title": "НОЧНОЙ ДОЖДЬ"},
+	WEATHER_MORNING_FOG: {"title": "УТРЕННИЙ ТУМАН"},
+}
+
 ## Фазы суток.
 enum Phase { DAY, DUSK, NIGHT }
 
@@ -81,6 +97,8 @@ signal wave_cleared(wave: int)
 ## «Идеальная оборона»: ночь (wave) пережита без единого урона по Костру.
 ## Шестерёнки уже начислены, HUD показывает золотую плашку.
 signal perfect_defense(wave: int)
+## Погода сменилась (weather — id из WEATHER_*; "" — без погоды).
+signal weather_changed(weather: String)
 
 ## Текущая фаза суток.
 var current_phase: Phase = Phase.DAY
@@ -98,6 +116,8 @@ var _wave_cleared: bool = false
 var _dawn_delay_left: float = -1.0
 ## Активный ночной модификатор текущей ночи ("" — нет модификатора).
 var active_night_modifier: String = NIGHT_MODIFIER_NONE
+## Активная погода текущей фазы ("" — без погоды).
+var active_weather: String = WEATHER_NONE
 ## Идёт ночная фаза (для учёта урона по Костру в рамках одной ночи).
 var _night_active: bool = false
 ## Костёр получил хотя бы единицу урона в текущую ночь.
@@ -111,6 +131,7 @@ func _ready() -> void:
 	time_left = DAY_DURATION
 	current_wave = 1
 	active_night_modifier = NIGHT_MODIFIER_NONE
+	_roll_weather(current_phase)
 	_reset_wave_clear_state()
 
 
@@ -130,6 +151,7 @@ func reset_cycle() -> void:
 	current_wave = 1
 	_announced = false
 	active_night_modifier = NIGHT_MODIFIER_NONE
+	_roll_weather(Phase.DAY)
 	_night_active = false
 	_campfire_damaged_this_night = false
 	_reset_wave_clear_state()
@@ -272,6 +294,8 @@ func _enter_phase(phase: Phase) -> void:
 	else:
 		_night_active = false
 		active_night_modifier = NIGHT_MODIFIER_NONE
+	# Погода выбирается ДО сигнала фазы, чтобы HUD/спавнер сразу видели active_weather.
+	_roll_weather(phase)
 	_emit_phase_started(phase)
 
 
@@ -317,6 +341,35 @@ func get_night_modifier_info(modifier_id: String) -> Dictionary:
 	if NIGHT_MODIFIER_INFO.has(modifier_id):
 		return NIGHT_MODIFIER_INFO[modifier_id] as Dictionary
 	return {}
+
+
+# --- Погода (Пакет 4) -------------------------------------------------------
+
+## Случайно выбирает погоду для новой фазы (шанс WEATHER_CHANCE = 40%):
+## ночью — «Ночной дождь», днём — «Утренний туман», в сумерках — без погоды.
+## Рассылает weather_changed(active_weather) слушателям (GameHUD).
+func _roll_weather(phase: Phase) -> void:
+	var weather: String = WEATHER_NONE
+	if randf() < WEATHER_CHANCE:
+		match phase:
+			Phase.NIGHT:
+				weather = WEATHER_NIGHT_RAIN
+			Phase.DAY:
+				weather = WEATHER_MORNING_FOG
+			_:
+				weather = WEATHER_NONE
+	active_weather = weather
+	weather_changed.emit(active_weather)
+
+
+## Активная погода текущей фазы (id из WEATHER_*; "" — без погоды).
+func get_weather() -> String:
+	return active_weather
+
+
+## true, если сейчас активна указанная погода.
+func has_weather(weather_id: String) -> bool:
+	return active_weather == weather_id and not weather_id.is_empty()
 
 
 func _phase_duration(phase: Phase) -> float:

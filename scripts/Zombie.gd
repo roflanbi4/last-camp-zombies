@@ -16,8 +16,10 @@ const CAMPFIRE_GROUP: String = "campfire"
 const BARRICADE_GROUP: String = "barricade"
 const PLAYER_GROUP: String = "player"
 
-## Рост HP и урона за каждую ночь: множитель = 1.0 + (wave - 1) * 0.22.
-const NIGHT_HP_FACTOR: float = 0.22
+## Рост HP и урона за каждую ночь: множитель = 1.0 + (wave - 1) * NIGHT_HP_FACTOR.
+## Баланс (Пакет 4): рост HP за волну усилен на +12% (0.22 -> 0.2464), чтобы
+## прокачка обороны имела смысл на поздних волнах.
+const NIGHT_HP_FACTOR: float = 0.2464
 const NIGHT_DAMAGE_FACTOR: float = 0.22
 ## Скорость растёт заметно медленнее, иначе поздние волны станут нечестными.
 const NIGHT_SPEED_FACTOR: float = 0.06
@@ -33,6 +35,10 @@ const STATS: Dictionary = {
 	"golden": [55.0, 125.0, 0.0, 0.0],
 	# Некромант: с 10-й ночи заменяет Громилу, призывает раннеров.
 	"necromancer": [220.0, 30.0, 25.0, 26.0],
+	# Зомби-горожанка (zombie_girl.png): быстрая и ловкая, со 2-й волны.
+	"girl": [22.0, 102.0, 8.0, 22.0],
+	# Зомби-оборотень (zombie_werewolf.png): крепкий агрессивный боец с рывком вблизи, с 4-й волны.
+	"werewolf": [70.0, 72.0, 16.0, 24.0],
 }
 
 ## Визуальный масштаб по типу: масштабирует спрайт и радиус коллизии зомби.
@@ -43,9 +49,12 @@ const TYPE_SCALE: Dictionary = {
 	"brute": 1.65,
 	"golden": 0.9,
 	"necromancer": 1.4,
+	"girl": 0.85,
+	"werewolf": 1.15,
 }
 ## Оттенок спрайта по типу: runner — оранжевый, spitter — ядовито-зелёный, brute — тёмно-красный,
-## golden — золотой, necromancer — фиолетовый.
+## golden — золотой, necromancer — белый (спрайт уже цветной); girl/werewolf — свои цветные
+## спрайты, поэтому оттенок почти белый (лёгкая цветокоррекция без искажения палитры).
 const TYPE_TINT: Dictionary = {
 	"walker": Color(0.45, 0.7, 0.4, 1.0),
 	"runner": Color(1.0, 0.6, 0.25, 1.0),
@@ -53,6 +62,8 @@ const TYPE_TINT: Dictionary = {
 	"brute": Color(0.65, 0.2, 0.2, 1.0),
 	"golden": Color(2.2, 1.75, 0.25, 1.0),
 	"necromancer": Color(1.0, 1.0, 1.0, 1.0),
+	"girl": Color(1.0, 0.94, 0.94, 1.0),
+	"werewolf": Color(0.96, 0.96, 1.0, 1.0),
 }
 const DEFAULT_TINT: Color = Color(0.45, 0.7, 0.4, 1.0)
 
@@ -106,6 +117,32 @@ const NECROMANCER_SUMMON_TEXT_COLOR: Color = Color(0.80, 0.55, 1.0)
 const NECROMANCER_MAX_ENEMIES: int = 25
 ## Уникальный спрайт Некроманта (32x32): тёмный балахон, фиолетовый посох и глаза.
 const NECROMANCER_SPRITE_PATH: String = "res://assets/sprites/zombie_necromancer.png"
+## Уникальные спрайты новых типов (Пакет 4, 24x24): горожанка в рваном красном
+## платье и оборотень в рваных джинсах с волчьими ушами, когтями и жёлтыми глазами.
+const GIRL_SPRITE_PATH: String = "res://assets/sprites/zombie_girl.png"
+const WEREWOLF_SPRITE_PATH: String = "res://assets/sprites/zombie_werewolf.png"
+## Типы со своим цветным спрайтом (глаза уже нарисованы на спрайте — красные
+## программные точки глаз для них скрываются).
+const CUSTOM_SPRITE_TYPES: Array[String] = ["necromancer", "girl", "werewolf"]
+
+## Оборотень (werewolf): рывок вблизи цели — ускорение к Костру, когда до него
+## остаётся <= WEREWOLF_LUNGE_RANGE, но ещё не в контакте (> WEREWOLF_LUNGE_MIN_RANGE).
+## Перезарядка рывка WEREWOLF_LUNGE_COOLDOWN сек, длительность WEREWOLF_LUNGE_DURATION сек.
+const WEREWOLF_LUNGE_RANGE: float = 110.0
+const WEREWOLF_LUNGE_MIN_RANGE: float = 42.0
+const WEREWOLF_LUNGE_COOLDOWN: float = 3.0
+const WEREWOLF_LUNGE_DURATION: float = 0.35
+const WEREWOLF_LUNGE_SPEED_MULTIPLIER: float = 2.4
+
+## Рычание зомби (SoundManager: «zombie_groan»), позиционно через play_at.
+## Общий (статический) кулдаун GROAN_SHARED_COOLDOWN_MSEC (2.5 с) на всех зомби,
+## чтобы спавн/атака волны не превращались в звуковой спам.
+const GROAN_SOUND_NAME: String = "zombie_groan"
+const GROAN_SOUND_DB: float = -12.0
+const GROAN_PITCH_VARIATION: float = 0.2
+const GROAN_SHARED_COOLDOWN_MSEC: int = 2500
+## Время (мс, Time.get_ticks_msec()) последнего проигранного рычания — общий кулдаун.
+static var _last_groan_msec: int = -1000000
 
 ## Золотой носильщик: пульсирующее золотое свечение вокруг (PointLight2D, радиус ~45 px).
 const GOLDEN_LIGHT_COLOR: Color = Color(1.0, 0.85, 0.2, 1.0)
@@ -197,8 +234,8 @@ const EYE_SIZE: Vector2 = Vector2(2.0, 2.0)
 const EYE_LEFT_POSITION: Vector2 = Vector2(-3.0, -9.0)
 const EYE_RIGHT_POSITION: Vector2 = Vector2(1.0, -9.0)
 
-## Тип зомби. Значения: "walker" | "runner" | "spitter" | "brute" | "golden" | "necromancer".
-@export_enum("walker", "runner", "spitter", "brute", "golden", "necromancer") var zombie_type: String = "walker"
+## Тип зомби. Значения: "walker" | "girl" | "runner" | "werewolf" | "spitter" | "brute" | "golden" | "necromancer".
+@export_enum("walker", "girl", "runner", "werewolf", "spitter", "brute", "golden", "necromancer") var zombie_type: String = "walker"
 ## Режим охранника дневного ящика (включается set_guard_mode).
 var is_guard: bool = false
 
@@ -260,6 +297,13 @@ var _summon_timer: Timer = null
 var _base_sprite_texture: Texture2D = null
 ## Загруженный уникальный спрайт Некроманта (кэш, чтобы не грузить каждый раз).
 var _necromancer_texture: Texture2D = null
+## Кэш уникальных спрайтов новых типов (горожанка и оборотень).
+var _girl_texture: Texture2D = null
+var _werewolf_texture: Texture2D = null
+## Рывок оборотня: остаток активного рывка, перезарядка и направление, сек/вектор.
+var _lunge_time_left: float = 0.0
+var _lunge_cooldown_left: float = 0.0
+var _lunge_dir: Vector2 = Vector2.ZERO
 ## Золотое свечение вокруг золотого носильщика и фаза его пульсации.
 var _golden_light: PointLight2D = null
 var _golden_light_time: float = 0.0
@@ -307,6 +351,7 @@ func _physics_process(delta: float) -> void:
 	else:
 		_end_attack()
 		_move_towards_goal()
+	_update_werewolf_lunge(delta)
 	move_and_slide()
 	_scan_for_barricade()
 	_update_walk_sway(delta)
@@ -435,6 +480,52 @@ func _effective_speed() -> float:
 	return speed * (1.0 - _slow_factor)
 
 
+## --- Оборотень: рывок вблизи цели -------------------------------------------
+## При подходе к Костру (<= WEREWOLF_LUNGE_RANGE, но ещё не в контакте) оборотень
+## раз в WEREWOLF_LUNGE_COOLDOWN сек делает короткий рывок к цели (×2.4 скорости
+## на WEREWOLF_LUNGE_DURATION сек). Другие типы зомби этот код не затрагивает.
+func _update_werewolf_lunge(delta: float) -> void:
+	if zombie_type != "werewolf" or _is_dead:
+		return
+	if _lunge_cooldown_left > 0.0:
+		_lunge_cooldown_left = maxf(_lunge_cooldown_left - delta, 0.0)
+	if _lunge_time_left > 0.0:
+		_lunge_time_left = maxf(_lunge_time_left - delta, 0.0)
+		velocity = _lunge_dir * _effective_speed() * WEREWOLF_LUNGE_SPEED_MULTIPLIER
+		return
+	if _lunge_cooldown_left > 0.0:
+		return
+	var fire: Node2D = _get_campfire()
+	if fire == null:
+		return
+	var to_fire: Vector2 = fire.global_position - global_position
+	var dist: float = to_fire.length()
+	if dist > WEREWOLF_LUNGE_RANGE or dist <= WEREWOLF_LUNGE_MIN_RANGE:
+		return
+	_lunge_dir = to_fire.normalized()
+	_lunge_time_left = WEREWOLF_LUNGE_DURATION
+	_lunge_cooldown_left = WEREWOLF_LUNGE_COOLDOWN
+
+
+## --- Рычание зомби ----------------------------------------------------------
+
+## Рычание при спавне (вызывает WaveSpawner после установки позиции зомби).
+func play_spawn_groan() -> void:
+	_play_groan()
+
+
+## Позиционное рычание через SoundManager.play_at с общим кулдауном 2.5 с:
+## спам от одновременного спавна/атаки волны исключён (статический таймстамп).
+func _play_groan() -> void:
+	if _is_dead:
+		return
+	var now_msec: int = Time.get_ticks_msec()
+	if now_msec - _last_groan_msec < GROAN_SHARED_COOLDOWN_MSEC:
+		return
+	_last_groan_msec = now_msec
+	SoundManager.play_at(GROAN_SOUND_NAME, global_position, GROAN_SOUND_DB, GROAN_PITCH_VARIATION)
+
+
 ## Ловим цель, в которую физически упёрлись (баррикада или костёр), и
 ## переключаемся на её «ломание». Скан не прерывается уже выбранной целью:
 ## если зомби скользит вдоль стены, он всё равно начнёт её бить.
@@ -455,6 +546,8 @@ func _begin_attack(target: Node2D) -> void:
 	_attack_target = target
 	if _attack_timer != null and _attack_timer.is_stopped():
 		_attack_timer.start()
+		# Переход в атаку — рычим (с общим кулдауном 2.5 с, чтобы не спамило).
+		_play_groan()
 
 
 func _end_attack() -> void:
@@ -707,23 +800,38 @@ func _apply_type_visuals() -> void:
 		_shadow.scale = Vector2.ONE * _type_scale
 	if _eyes != null:
 		_eyes.scale = Vector2.ONE * _type_scale
-		# У Некроманта фиолетовые глаза нарисованы на спрайте — красные точки скрываем.
-		_eyes.visible = zombie_type != "necromancer"
+		# У типов с уникальным цветным спрайтом (некромант, горожанка, оборотень)
+		# глаза уже нарисованы на спрайте — красные программные точки скрываем.
+		_eyes.visible = not CUSTOM_SPRITE_TYPES.has(zombie_type)
 	# Золотой носильщик получает яркое пульсирующее золотое свечение.
 	if zombie_type == "golden":
 		_build_golden_light()
 
 
-## Ставит спрайт по типу: Некроманту — уникальный спрайт, остальным — исходный из сцены.
+## Ставит спрайт по типу: Некроманту / горожанке / оборотню — уникальный спрайт
+## (с кэшем, чтобы не грузить каждый раз), остальным — исходный из сцены.
 func _apply_type_texture() -> void:
 	if _sprite == null:
 		return
-	if zombie_type == "necromancer":
-		if _necromancer_texture == null:
-			_necromancer_texture = load(NECROMANCER_SPRITE_PATH) as Texture2D
-		if _necromancer_texture != null:
-			_sprite.texture = _necromancer_texture
-			return
+	match zombie_type:
+		"necromancer":
+			if _necromancer_texture == null:
+				_necromancer_texture = load(NECROMANCER_SPRITE_PATH) as Texture2D
+			if _necromancer_texture != null:
+				_sprite.texture = _necromancer_texture
+				return
+		"girl":
+			if _girl_texture == null:
+				_girl_texture = load(GIRL_SPRITE_PATH) as Texture2D
+			if _girl_texture != null:
+				_sprite.texture = _girl_texture
+				return
+		"werewolf":
+			if _werewolf_texture == null:
+				_werewolf_texture = load(WEREWOLF_SPRITE_PATH) as Texture2D
+			if _werewolf_texture != null:
+				_sprite.texture = _werewolf_texture
+				return
 	if _base_sprite_texture != null:
 		_sprite.texture = _base_sprite_texture
 

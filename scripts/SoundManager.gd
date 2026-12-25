@@ -71,7 +71,7 @@ const CLANK_AMPS: Array[float] = [0.45, 0.32, 0.2, 0.1]
 
 ## Имена всех звуков (ключи словаря _streams).
 ## shoot — пистолет героя, shotgun — дробовик, rifle — автомат (очередь).
-const SOUND_NAMES: Array[String] = ["shoot", "shotgun", "rifle", "chop", "clank", "flame", "zap", "build", "gear", "explosion", "dash", "shockwave", "step", "zombie_die"]
+const SOUND_NAMES: Array[String] = ["shoot", "shotgun", "rifle", "chop", "clank", "flame", "zap", "build", "gear", "explosion", "dash", "shockwave", "step", "zombie_die", "zombie_groan"]
 
 ## Потоки звуков: реальный AudioStream из файла или процедурный AudioStreamWAV.
 var _streams: Dictionary = {}
@@ -241,6 +241,7 @@ func _build_streams() -> void:
 	_register_sound("shockwave", _make_shockwave)
 	_register_sound("step", _make_step)
 	_register_sound("zombie_die", _make_zombie_die)
+	_register_sound("zombie_groan", _make_zombie_groan)
 	_build_campfire_ambience()
 
 
@@ -588,5 +589,30 @@ func _make_zombie_die() -> AudioStreamWAV:
 		# Короткий щелчок атаки в самом начале.
 		var click: float = _noise() * exp(-t * 120.0) * 0.25
 		samples[i] = clampf(groan + slap + click, -1.0, 1.0)
+	return _make_stream(samples)
+
+
+## Рычание зомби (zombie_groan, fallback если нет файла zombie_groan.*): низкий
+## утробный протяжный «р-р-р» ~0.7 с — падающий тон (~72 -> ~38 Гц) с дрожью
+## (вибрато 5 Гц), второй гармоникой, «гортанной» треугольной волной и
+## отфильтрованным низкочастотным дыханием-хрипом. Мягкая атака и спад.
+func _make_zombie_groan() -> AudioStreamWAV:
+	var duration: float = 0.7
+	var samples: PackedFloat32Array = _alloc(duration)
+	var lp: float = 0.0
+	var phase: float = 0.0
+	for i in samples.size():
+		var t: float = float(i) / float(MIX_RATE)
+		# Дрожь голоса: ±6% к частоте (вибрато 5 Гц) даёт «рычащий» тембр.
+		var wobble: float = 1.0 + 0.06 * sin(TAU * 5.0 * t)
+		var freq: float = (72.0 * exp(-t * 1.6) + 38.0) * wobble
+		phase += TAU * freq / float(MIX_RATE)
+		var throat: float = sin(phase) * 0.55 + sin(phase * 2.0) * 0.16 + _triangle(t, freq * 0.5) * 0.16
+		# Глухой утробный «хрип»: однополюсный low-pass по шуму, пульсирующий ~2.2 Гц.
+		lp += (_noise() - lp) * 0.05
+		var breath: float = lp * 0.9 * (0.6 + 0.4 * sin(TAU * 2.2 * t))
+		var attack: float = clampf(t / 0.09, 0.0, 1.0)
+		var release: float = clampf((duration - t) / 0.3, 0.0, 1.0)
+		samples[i] = clampf((throat + breath) * attack * release * 0.85, -1.0, 1.0)
 	return _make_stream(samples)
 

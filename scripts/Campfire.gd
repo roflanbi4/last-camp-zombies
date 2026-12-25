@@ -168,7 +168,9 @@ const FUEL_BAR_BORDER_COLOR: Color = Color(0.0, 0.0, 0.0, 0.85)
 const FUEL_BAR_FILL_COLOR: Color = Color(1.0, 0.68, 0.15, 1.0)
 
 ## Максимальный запас прочности костра.
-@export var max_hp: int = 500
+## Баланс (Пакет 4): 500 -> 320 — защита базы должна держать в напряжении,
+## а прокачка «Укрепление Костра» иметь смысл.
+@export var max_hp: int = 320
 
 ## Текущий запас прочности (инициализируется в _ready из max_hp).
 var current_hp: int = 0

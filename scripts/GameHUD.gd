@@ -238,6 +238,38 @@ const PERFECT_DEFENSE_TOP_OFFSET: float = -232.0
 ## Задержка показа после сигнала perfect_defense (сек), чтобы плашки не совпадали.
 const PERFECT_DEFENSE_SHOW_DELAY: float = 1.3
 
+## --- Погода (Пакет 4): «Ночной дождь» и «Утренний туман» ---------------------
+## Ночной дождь: косые полупрозрачные капли (CPUParticles2D с градиентной
+## текстурой-каплей) + лёгкое приглушённое синее затемнение экрана.
+const WEATHER_RAIN_COLOR: Color = Color(0.62, 0.74, 0.95, 0.55)
+const WEATHER_RAIN_TINT_COLOR: Color = Color(0.10, 0.16, 0.36, 0.16)
+## Направление полёта капель (косой дождь влево-вниз).
+const WEATHER_RAIN_DIRECTION: Vector2 = Vector2(-0.35, 1.0)
+const WEATHER_RAIN_AMOUNT: int = 90
+const WEATHER_RAIN_LIFETIME: float = 1.4
+const WEATHER_RAIN_PREPROCESS: float = 1.0
+const WEATHER_RAIN_SPEED_MIN: float = 340.0
+const WEATHER_RAIN_SPEED_MAX: float = 430.0
+const WEATHER_RAIN_SPREAD_DEG: float = 6.0
+const WEATHER_RAIN_GRAVITY: Vector2 = Vector2(-90.0, 380.0)
+const WEATHER_RAIN_SPAWN_ABOVE: float = 24.0
+const WEATHER_RAIN_SCALE_MIN: float = 0.7
+const WEATHER_RAIN_SCALE_MAX: float = 1.15
+const WEATHER_RAIN_DROP_WIDTH: int = 3
+const WEATHER_RAIN_DROP_HEIGHT: int = 14
+## Утренний туман: мягкая светлая виньетка у краёв + 4 полупрозрачные полосы
+## (верх/низ/лево/право), которые медленно плывут и «дышат» по прозрачности.
+const WEATHER_FOG_COLOR: Color = Color(0.82, 0.86, 0.88, 1.0)
+const WEATHER_FOG_EDGE_MAX_ALPHA: float = 0.46
+const WEATHER_FOG_BAND_ALPHA: float = 0.36
+const WEATHER_FOG_BAND_OVERSCAN: float = 48.0
+const WEATHER_FOG_DRIFT_SPEED: float = 0.7
+const WEATHER_FOG_BREATHE_SPEED: float = 1.1
+const WEATHER_FOG_DRIFT_AMPLITUDE: float = 34.0
+const WEATHER_FOG_TEXTURE_SIZE: int = 128
+## Плавное появление/исчезновение погоды при смене суток, сек.
+const WEATHER_FADE_TIME: float = 1.2
+
 ## Ночной счётчик врагов (под верхней панелью, виден только в фазе NIGHT).
 const ENEMIES_GROUP: String = "enemies"
 const NIGHT_COUNTER_FORMAT: String = "НОЧЬ · Врагов: %d"
@@ -384,6 +416,18 @@ var _night_counter_label: Label = null
 ## Красная рамка-вспышка у края экрана при получении Костром урона.
 var _danger_edge: TextureRect = null
 var _danger_edge_tween: Tween = null
+
+## Погода (Пакет 4): слой-контейнер, группы дождя и тумана, анимация тумана.
+var _weather_layer: Control = null
+var _rain_group: Control = null
+var _rain_tint: ColorRect = null
+var _rain_particles: CPUParticles2D = null
+var _fog_group: Control = null
+var _fog_edge: TextureRect = null
+var _fog_bands: Array[TextureRect] = []
+var _weather_active: String = ""
+var _weather_time: float = 0.0
+var _weather_tweens: Dictionary = {}
 ## Плашка ночного модификатора (заголовок + описание) и её Tween.
 var _modifier_banner: PanelContainer = null
 var _modifier_banner_tween: Tween = null
@@ -411,6 +455,9 @@ func _ready() -> void:
 	# HUD работает и во время паузы, чтобы корректно отпускать джойстик.
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	layer = 10
+	# Слой погоды строится самым первым — он рисуется над миром, но позади
+	# всех элементов интерфейса (и позади виньетки/рамки урона).
+	_build_weather_layer()
 	# Виньетка строится первой — она рисуется позади остальных элементов HUD.
 	_build_low_hp_vignette()
 	_build_danger_edge()
@@ -439,6 +486,8 @@ func _ready() -> void:
 	DayNightManager.wave_cleared.connect(_on_wave_cleared)
 	if not DayNightManager.perfect_defense.is_connected(_on_perfect_defense):
 		DayNightManager.perfect_defense.connect(_on_perfect_defense)
+	if not DayNightManager.weather_changed.is_connected(_on_weather_changed):
+		DayNightManager.weather_changed.connect(_on_weather_changed)
 	if not YandexSDK.ad_finished.is_connected(_on_ad_finished):
 		YandexSDK.ad_finished.connect(_on_ad_finished)
 
@@ -446,6 +495,8 @@ func _ready() -> void:
 	_on_gears_changed(GameManager.gears)
 	_on_time_updated(DayNightManager.time_left, DayNightManager.get_phase_name())
 	_on_phase_started(DayNightManager.current_wave)
+	# Начальная погода (могла быть выбрана до подключения HUD к сигналу).
+	_apply_weather(DayNightManager.get_weather())
 	_refresh_supply_ad_button(0.0)
 	_refresh_weapon_buttons()
 
@@ -473,6 +524,7 @@ func _process(delta: float) -> void:
 	_refresh_night_counter()
 	_refresh_offscreen_indicators()
 	_refresh_tutorial(delta)
+	_refresh_weather(delta)
 
 
 # --- Реакция на потерю/возврат фокуса окна и вкладки ------------------------
@@ -2513,6 +2565,291 @@ func _on_phase_started(wave: int) -> void:
 		var modifier: String = DayNightManager.get_night_modifier()
 		if modifier != DayNightManager.NIGHT_MODIFIER_NONE:
 			_show_modifier_banner(modifier)
+
+
+## --- Погода (Пакет 4) -------------------------------------------------------
+
+## Создаёт нижний слой погоды (Control на весь экран) и обе группы эффектов.
+## Слой PAUSABLE: на паузе (реклама/сворачивание вкладки) дождь и туман замирают.
+func _build_weather_layer() -> void:
+	if _weather_layer != null:
+		return
+	_weather_layer = Control.new()
+	_weather_layer.name = "WeatherLayer"
+	_weather_layer.anchor_left = 0.0
+	_weather_layer.anchor_top = 0.0
+	_weather_layer.anchor_right = 1.0
+	_weather_layer.anchor_bottom = 1.0
+	_weather_layer.offset_left = 0.0
+	_weather_layer.offset_top = 0.0
+	_weather_layer.offset_right = 0.0
+	_weather_layer.offset_bottom = 0.0
+	_weather_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_weather_layer.process_mode = Node.PROCESS_MODE_PAUSABLE
+	add_child(_weather_layer)
+	_build_rain_weather()
+	_build_fog_weather()
+
+
+## Группа «Ночной дождь»: синее затемнение + CPUParticles2D с косыми каплями.
+func _build_rain_weather() -> void:
+	_rain_group = Control.new()
+	_rain_group.name = "NightRain"
+	_rain_group.anchor_left = 0.0
+	_rain_group.anchor_top = 0.0
+	_rain_group.anchor_right = 1.0
+	_rain_group.anchor_bottom = 1.0
+	_rain_group.offset_left = 0.0
+	_rain_group.offset_top = 0.0
+	_rain_group.offset_right = 0.0
+	_rain_group.offset_bottom = 0.0
+	_rain_group.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_rain_group.visible = false
+	_rain_group.modulate.a = 0.0
+	_weather_layer.add_child(_rain_group)
+
+	# Лёгкое приглушённое синее освещение поверх мира.
+	_rain_tint = ColorRect.new()
+	_rain_tint.name = "RainBlueTint"
+	_rain_tint.color = WEATHER_RAIN_TINT_COLOR
+	_rain_tint.anchor_left = 0.0
+	_rain_tint.anchor_top = 0.0
+	_rain_tint.anchor_right = 1.0
+	_rain_tint.anchor_bottom = 1.0
+	_rain_tint.offset_left = 0.0
+	_rain_tint.offset_top = 0.0
+	_rain_tint.offset_right = 0.0
+	_rain_tint.offset_bottom = 0.0
+	_rain_tint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_rain_group.add_child(_rain_tint)
+
+	# Капли: прямоугольная область эмиссии на всю ширину экрана над верхним краем.
+	_rain_particles = CPUParticles2D.new()
+	_rain_particles.name = "RainDrops"
+	_rain_particles.texture = _make_rain_drop_texture()
+	_rain_particles.amount = WEATHER_RAIN_AMOUNT
+	_rain_particles.lifetime = WEATHER_RAIN_LIFETIME
+	_rain_particles.preprocess = WEATHER_RAIN_PREPROCESS
+	_rain_particles.one_shot = false
+	_rain_particles.emitting = false
+	_rain_particles.emission_shape = CPUParticles2D.EMISSION_SHAPE_RECTANGLE
+	_rain_particles.emission_rect_extents = Vector2(600.0, 4.0)
+	_rain_particles.direction = WEATHER_RAIN_DIRECTION.normalized()
+	_rain_particles.spread = WEATHER_RAIN_SPREAD_DEG
+	_rain_particles.gravity = WEATHER_RAIN_GRAVITY
+	_rain_particles.initial_velocity_min = WEATHER_RAIN_SPEED_MIN
+	_rain_particles.initial_velocity_max = WEATHER_RAIN_SPEED_MAX
+	# Текстура капли вертикальная — доворачиваем её по направлению полёта.
+	var slant_angle: float = WEATHER_RAIN_DIRECTION.angle() - PI * 0.5
+	_rain_particles.angle_min = slant_angle
+	_rain_particles.angle_max = slant_angle
+	_rain_particles.scale_amount_min = WEATHER_RAIN_SCALE_MIN
+	_rain_particles.scale_amount_max = WEATHER_RAIN_SCALE_MAX
+	_rain_particles.color = WEATHER_RAIN_COLOR
+	_rain_group.add_child(_rain_particles)
+	_update_rain_bounds()
+
+
+## Текстура капли: вертикальный градиент (прозрачный хвост -> яркий кончик).
+func _make_rain_drop_texture() -> GradientTexture2D:
+	var gradient: Gradient = Gradient.new()
+	gradient.set_color(0, Color(1.0, 1.0, 1.0, 0.0))
+	gradient.set_color(1, Color(1.0, 1.0, 1.0, 1.0))
+	gradient.add_point(0.45, Color(1.0, 1.0, 1.0, 0.55))
+	var texture: GradientTexture2D = GradientTexture2D.new()
+	texture.gradient = gradient
+	texture.width = WEATHER_RAIN_DROP_WIDTH
+	texture.height = WEATHER_RAIN_DROP_HEIGHT
+	texture.fill = GradientTexture2D.FILL_LINEAR
+	texture.fill_from = Vector2(0.5, 0.0)
+	texture.fill_to = Vector2(0.5, 1.0)
+	return texture
+
+
+## Подгоняет область эмиссии дождя под текущий размер экрана.
+func _update_rain_bounds() -> void:
+	if _rain_particles == null:
+		return
+	var vp: Vector2 = get_viewport().get_visible_rect().size
+	_rain_particles.position = Vector2(vp.x * 0.5, -WEATHER_RAIN_SPAWN_ABOVE)
+	_rain_particles.emission_rect_extents = Vector2(vp.x * 0.6, 4.0)
+
+
+## Группа «Утренний туман»: виньетка у краёв + 4 плывущие полосы тумана.
+func _build_fog_weather() -> void:
+	_fog_group = Control.new()
+	_fog_group.name = "MorningFog"
+	_fog_group.anchor_left = 0.0
+	_fog_group.anchor_top = 0.0
+	_fog_group.anchor_right = 1.0
+	_fog_group.anchor_bottom = 1.0
+	_fog_group.offset_left = 0.0
+	_fog_group.offset_top = 0.0
+	_fog_group.offset_right = 0.0
+	_fog_group.offset_bottom = 0.0
+	_fog_group.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_fog_group.visible = false
+	_fog_group.modulate.a = 0.0
+	_weather_layer.add_child(_fog_group)
+
+	# Мягкая виньетка: прозрачный центр -> светлый туман по краям экрана.
+	_fog_edge = TextureRect.new()
+	_fog_edge.name = "FogEdgeVignette"
+	_fog_edge.texture = _make_fog_edge_texture()
+	_fog_edge.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_fog_edge.stretch_mode = TextureRect.STRETCH_SCALE
+	_fog_edge.anchor_left = 0.0
+	_fog_edge.anchor_top = 0.0
+	_fog_edge.anchor_right = 1.0
+	_fog_edge.anchor_bottom = 1.0
+	_fog_edge.offset_left = 0.0
+	_fog_edge.offset_top = 0.0
+	_fog_edge.offset_right = 0.0
+	_fog_edge.offset_bottom = 0.0
+	_fog_edge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_fog_group.add_child(_fog_edge)
+
+	# Полосы тумана: 0 — верх, 1 — низ (плывут по X), 2 — лево, 3 — право (по Y).
+	_fog_bands.clear()
+	_make_fog_band(0.0, 0.0, 1.0, 0.32, true, WEATHER_FOG_BAND_ALPHA, 0.0)
+	_make_fog_band(0.0, 0.68, 1.0, 1.0, true, 0.0, WEATHER_FOG_BAND_ALPHA)
+	_make_fog_band(0.0, 0.0, 0.24, 1.0, false, WEATHER_FOG_BAND_ALPHA, 0.0)
+	_make_fog_band(0.76, 0.0, 1.0, 1.0, false, 0.0, WEATHER_FOG_BAND_ALPHA)
+
+
+## Одна полоса тумана: TextureRect с линейным градиентом прозрачности и
+## небольшим «вылетом» за края экрана (overscan), чтобы при дрейфе не было щелей.
+func _make_fog_band(
+	anchor_left: float, anchor_top: float, anchor_right: float, anchor_bottom: float,
+	vertical: bool, start_alpha: float, end_alpha: float) -> TextureRect:
+	var band: TextureRect = TextureRect.new()
+	band.name = "FogBand"
+	band.texture = _make_fog_fade_texture(vertical, start_alpha, end_alpha)
+	band.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	band.stretch_mode = TextureRect.STRETCH_SCALE
+	band.anchor_left = anchor_left
+	band.anchor_top = anchor_top
+	band.anchor_right = anchor_right
+	band.anchor_bottom = anchor_bottom
+	band.offset_left = -WEATHER_FOG_BAND_OVERSCAN
+	band.offset_top = -WEATHER_FOG_BAND_OVERSCAN
+	band.offset_right = WEATHER_FOG_BAND_OVERSCAN
+	band.offset_bottom = WEATHER_FOG_BAND_OVERSCAN
+	band.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	band.modulate.a = 0.85
+	_fog_group.add_child(band)
+	_fog_bands.append(band)
+	return band
+
+
+## Радиальная текстура виньетки тумана (прозрачный центр -> светлые края).
+func _make_fog_edge_texture() -> GradientTexture2D:
+	var c: Color = WEATHER_FOG_COLOR
+	var gradient: Gradient = Gradient.new()
+	gradient.set_color(0, Color(c.r, c.g, c.b, 0.0))
+	gradient.set_color(1, Color(c.r, c.g, c.b, WEATHER_FOG_EDGE_MAX_ALPHA))
+	gradient.add_point(0.5, Color(c.r, c.g, c.b, 0.0))
+	gradient.add_point(0.8, Color(c.r, c.g, c.b, WEATHER_FOG_EDGE_MAX_ALPHA * 0.55))
+	var texture: GradientTexture2D = GradientTexture2D.new()
+	texture.gradient = gradient
+	texture.width = WEATHER_FOG_TEXTURE_SIZE
+	texture.height = WEATHER_FOG_TEXTURE_SIZE
+	texture.fill = GradientTexture2D.FILL_RADIAL
+	texture.fill_from = Vector2(0.5, 0.5)
+	texture.fill_to = Vector2(1.0, 0.5)
+	return texture
+
+
+## Линейная текстура полосы тумана: вертикальный или горизонтальный градиент
+## прозрачности от start_alpha к end_alpha.
+func _make_fog_fade_texture(vertical: bool, start_alpha: float, end_alpha: float) -> GradientTexture2D:
+	var c: Color = WEATHER_FOG_COLOR
+	var gradient: Gradient = Gradient.new()
+	gradient.set_color(0, Color(c.r, c.g, c.b, start_alpha))
+	gradient.set_color(1, Color(c.r, c.g, c.b, end_alpha))
+	gradient.add_point(0.5, Color(c.r, c.g, c.b, (start_alpha + end_alpha) * 0.5))
+	var texture: GradientTexture2D = GradientTexture2D.new()
+	texture.gradient = gradient
+	texture.width = WEATHER_FOG_TEXTURE_SIZE
+	texture.height = WEATHER_FOG_TEXTURE_SIZE
+	texture.fill = GradientTexture2D.FILL_LINEAR
+	if vertical:
+		texture.fill_from = Vector2(0.5, 0.0)
+		texture.fill_to = Vector2(0.5, 1.0)
+	else:
+		texture.fill_from = Vector2(0.0, 0.5)
+		texture.fill_to = Vector2(1.0, 0.5)
+	return texture
+
+
+## Сигнал DayNightManager.weather_changed: переключаем группу дождя/тумана.
+func _on_weather_changed(weather: String) -> void:
+	_apply_weather(weather)
+
+
+## Включает/выключает нужную погоду с плавным появлением/затуханием (Tween).
+func _apply_weather(weather: String) -> void:
+	if _weather_layer == null:
+		return
+	_weather_active = weather
+	var show_rain: bool = weather == DayNightManager.WEATHER_NIGHT_RAIN
+	var show_fog: bool = weather == DayNightManager.WEATHER_MORNING_FOG
+	if _rain_particles != null:
+		if show_rain:
+			_update_rain_bounds()
+			_rain_particles.emitting = true
+		else:
+			# Прекращаем эмиссию сразу: уже выпущенные капли долетают и гаснут.
+			_rain_particles.emitting = false
+	_fade_weather_group(_rain_group, show_rain)
+	_fade_weather_group(_fog_group, show_fog)
+
+
+## Плавно проявляет (alpha -> 1) или скрывает (alpha -> 0) группу погоды.
+func _fade_weather_group(group: Control, show_group: bool) -> void:
+	if group == null:
+		return
+	if show_group:
+		group.visible = true
+	var old_tween: Tween = _weather_tweens.get(group, null) as Tween
+	if old_tween != null and old_tween.is_valid():
+		old_tween.kill()
+	var tween: Tween = create_tween()
+	tween.tween_property(group, "modulate:a", 1.0 if show_group else 0.0, WEATHER_FADE_TIME)
+	if not show_group:
+		tween.tween_callback(group.hide)
+	_weather_tweens[group] = tween
+
+
+## Покадровое обновление погоды: подгонка дождя под размер экрана и дрейф тумана.
+func _refresh_weather(delta: float) -> void:
+	if _weather_layer == null or _weather_active.is_empty():
+		return
+	_weather_time += delta
+	if _weather_active == DayNightManager.WEATHER_NIGHT_RAIN:
+		_update_rain_bounds()
+	elif _weather_active == DayNightManager.WEATHER_MORNING_FOG:
+		_refresh_fog_drift()
+
+
+## Медленный дрейф полос тумана (sin) и «дыхание» их прозрачности.
+func _refresh_fog_drift() -> void:
+	for i in _fog_bands.size():
+		var band: TextureRect = _fog_bands[i]
+		if band == null or not is_instance_valid(band):
+			continue
+		var phase: float = float(i) * 1.7
+		var drift: float = sin(_weather_time * WEATHER_FOG_DRIFT_SPEED + phase)
+		band.modulate.a = 0.8 + 0.2 * sin(_weather_time * WEATHER_FOG_BREATHE_SPEED + phase * 0.7)
+		var shift: float = drift * WEATHER_FOG_DRIFT_AMPLITUDE
+		if i < 2:
+			# Верхняя и нижняя полосы плывут по горизонтали.
+			band.offset_left = -WEATHER_FOG_BAND_OVERSCAN + shift
+			band.offset_right = WEATHER_FOG_BAND_OVERSCAN + shift
+		else:
+			# Боковые полосы плывут по вертикали.
+			band.offset_top = -WEATHER_FOG_BAND_OVERSCAN + shift
+			band.offset_bottom = WEATHER_FOG_BAND_OVERSCAN + shift
 
 
 func _phase_color(phase: String) -> Color:

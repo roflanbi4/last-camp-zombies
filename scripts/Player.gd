@@ -22,7 +22,11 @@ const BADGE_TEXT_OUTLINE_SIZE: int = 3
 const BADGE_BG_COLOR: Color = Color(0.06, 0.07, 0.09, 0.72)
 const BADGE_BORDER_COLOR: Color = Color(0.0, 0.0, 0.0, 0.85)
 const BADGE_PADDING: int = 2
-const BADGE_Z_INDEX: int = 4
+## Слой отрисовки плашки рюкзака: 0 относительно корня Player (z_as_relative = true).
+## ВАЖНО: при z_index > 0 (относительном) плашка получает эффективный z выше 0 и
+## рисуется ПОВЕРХ крон деревьев/построек (z = 0), даже когда персонаж за ними.
+## Поэтому плашка живёт на том же слое, что и тело, и Y-сортируется вместе с ним.
+const BADGE_Z_INDEX: int = 0
 ## Покачивание при ходьбе: скорость фазы (рад/с), амплитуда (рад), плавный возврат.
 const WALK_BOB_SPEED: float = 12.0
 const WALK_BOB_ANGLE: float = 0.12
@@ -79,8 +83,10 @@ const WEAPON_GRIP_X: Dictionary = {
 	WEAPON_SHOTGUN: 9.0,
 	WEAPON_RIFLE: 8.0,
 }
-## Слой отрисовки оружия (поверх тела игрока, под бейджем рюкзака).
-const WEAPON_Z_INDEX: int = 1
+## Слой отрисовки оружия: 0 относительно корня Player (z_as_relative = true).
+## Оружие должно Y-сортироваться вместе с телом персонажа (один слой z = 0),
+## иначе при заходе за дерево/постройку пушка «просвечивает» сквозь крону.
+const WEAPON_Z_INDEX: int = 0
 ## Скорость доворота оружия к цели (доля остатка угла в секунду) и период
 ## обновления цели прицеливания, сек.
 const WEAPON_AIM_TURN_SPEED: float = 18.0
@@ -967,7 +973,10 @@ func _build_hp_bar() -> void:
 	_hp_bar = Node2D.new()
 	_hp_bar.name = "HpBar"
 	_hp_bar.position = Vector2(0.0, HP_BAR_OFFSET_Y)
-	_hp_bar.z_index = 5
+	# Полоска HP — часть персонажа: тот же слой (0 относительно), что и тело,
+	# чтобы Y-сортировка скрывала её за кроной дерева вместе с игроком.
+	_hp_bar.z_as_relative = true
+	_hp_bar.z_index = 0
 	var origin: Vector2 = Vector2(-HP_BAR_WIDTH * 0.5, -HP_BAR_HEIGHT * 0.5)
 	var bg: ColorRect = ColorRect.new()
 	bg.name = "Background"
@@ -1370,6 +1379,9 @@ func _setup_weapon_visual() -> void:
 		return
 	_weapon_sprite = Sprite2D.new()
 	_weapon_sprite.name = "WeaponSprite"
+	# z_as_relative = true: слой оружия складывается со слоем корня Player,
+	# поэтому пушка сортируется по Y вместе с телом и скрывается за кронами.
+	_weapon_sprite.z_as_relative = true
 	_weapon_sprite.z_index = WEAPON_Z_INDEX
 	# centered = false: спрайт рисуется от точки «хвата» (offset) — удобно вращать вокруг рук.
 	_weapon_sprite.centered = false
@@ -1562,6 +1574,8 @@ func _ensure_backpack_badge() -> void:
 		return
 	var panel: PanelContainer = PanelContainer.new()
 	panel.name = "BackpackBadge"
+	# Плашка рюкзака на том же Y-сортируемом слое, что и персонаж (см. BADGE_Z_INDEX).
+	panel.z_as_relative = true
 	panel.z_index = BADGE_Z_INDEX
 	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var style: StyleBoxFlat = StyleBoxFlat.new()
