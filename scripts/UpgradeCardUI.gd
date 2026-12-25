@@ -59,6 +59,15 @@ const CARD_POOL: Array = [
 	{"id": "scavenger_magnet", "title": "Магнит мусорщика", "desc": "×2 радиус добычи ресурсов и сбора шестерёнок", "sprite": "res://assets/sprites/scrap_icon.png", "badge": "СБОР", "category": "economy"},
 	{"id": "campfire_shockwave", "title": "Шоковая волна", "desc": "Костёр раз в 10 с отбрасывает зомби (160 px)", "sprite": "res://assets/sprites/campfire.png", "badge": "ВОЛНА", "category": "defense"},
 	{"id": "double_hire", "title": "Двойной наём", "desc": "Рабочие нанимаются по 2 по цене одного", "sprite": "res://assets/sprites/worker.png", "badge": "НАЁМ", "category": "economy"},
+	# --- Пакет 3: 8 карточек-модификаторов стрельбы героя (в стиле Megabonk) ---
+	{"id": "sniper_accuracy", "title": "Снайперская кучность", "desc": "Разброс пуль −45%, дальность полёта +35%", "sprite": "res://assets/sprites/weapon_rifle.png", "badge": "ТОЧНОСТЬ", "category": "weapon"},
+	{"id": "supersonic_bullets", "title": "Сверхзвуковые пули", "desc": "Скорость пуль +45%, урон +10%", "sprite": "res://assets/sprites/bullet.png", "badge": "СКОРОСТЬ", "category": "weapon"},
+	{"id": "fast_reload", "title": "Скорострельный затвор", "desc": "Перезарядка всех пушек героя −20%", "sprite": "res://assets/sprites/weapon_pistol.png", "badge": "ТЕМП", "category": "weapon"},
+	{"id": "armor_piercing", "title": "Бронебойные пули", "desc": "Пули героя пробивают +1 зомби насквозь", "sprite": "res://assets/sprites/weapon_shotgun.png", "badge": "ПРОБИТИЕ", "category": "weapon"},
+	{"id": "ricochet", "title": "Рикошет", "desc": "50% шанс, что пуля отскочит в соседнего зомби", "sprite": "res://assets/sprites/mg_head.png", "badge": "РИКОШЕТ", "category": "weapon"},
+	{"id": "critical_shot", "title": "Критический выстрел", "desc": "20% шанс нанести ×2.5 урона (жёлтая цифра!)", "sprite": "res://assets/sprites/zombie_walker.png", "badge": "КРИТ", "category": "weapon"},
+	{"id": "vampirism", "title": "Вампиризм", "desc": "Убийство зомби восстанавливает +2 HP герою", "sprite": "res://assets/sprites/player.png", "badge": "ВАМПИР", "category": "defense"},
+	{"id": "cassette_grenade", "title": "Кассетная граната", "desc": "Граната при взрыве разбрасывает 3 мини-осколка", "sprite": "res://assets/sprites/flamer_head.png", "badge": "КАССЕТА", "category": "weapon"},
 ]
 
 var _root: Control = null

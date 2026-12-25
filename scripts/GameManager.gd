@@ -179,6 +179,15 @@ const DEFAULT_MODIFIERS: Dictionary = {
 	"scavenger_magnet": false,
 	"campfire_shockwave": false,
 	"double_hire": false,
+	# Карточки Пакета 3: модификаторы стрельбы героя (уникальные, берутся один раз).
+	"sniper_accuracy": false,
+	"supersonic_bullets": false,
+	"fast_reload": false,
+	"armor_piercing": false,
+	"ricochet": false,
+	"critical_shot": false,
+	"vampirism": false,
+	"cassette_grenade": false,
 	# Прокачка героя за забег (переносится из hero_upgrades в _apply_hero_bonuses).
 	"hero_damage_mult": 1.0,
 	"hero_hp_bonus": 0,
@@ -471,6 +480,22 @@ func is_upgrade_available(card_id: String) -> bool:
 			return not bool(modifiers["campfire_shockwave"])
 		"double_hire":
 			return not bool(modifiers["double_hire"])
+		"sniper_accuracy":
+			return not bool(modifiers["sniper_accuracy"])
+		"supersonic_bullets":
+			return not bool(modifiers["supersonic_bullets"])
+		"fast_reload":
+			return not bool(modifiers["fast_reload"])
+		"armor_piercing":
+			return not bool(modifiers["armor_piercing"])
+		"ricochet":
+			return not bool(modifiers["ricochet"])
+		"critical_shot":
+			return not bool(modifiers["critical_shot"])
+		"vampirism":
+			return not bool(modifiers["vampirism"])
+		"cassette_grenade":
+			return not bool(modifiers["cassette_grenade"])
 		_:
 			return true
 
@@ -513,6 +538,30 @@ func apply_upgrade_card(card_id: String) -> bool:
 		"double_hire":
 			# Найм рабочих по 2 по цене одного (BuildZone).
 			modifiers["double_hire"] = true
+		"sniper_accuracy":
+			# Разброс пуль героя −45%, дальность полёта +35% (Player/Bullet).
+			modifiers["sniper_accuracy"] = true
+		"supersonic_bullets":
+			# Скорость пуль героя +45%, урон +10% (Player/Bullet).
+			modifiers["supersonic_bullets"] = true
+		"fast_reload":
+			# Перезарядка всех пушек героя −20% (Player.get_weapon_fire_interval).
+			modifiers["fast_reload"] = true
+		"armor_piercing":
+			# Пули героя пробивают +1 зомби насквозь (Bullet.pierce_left).
+			modifiers["armor_piercing"] = true
+		"ricochet":
+			# 50% шанс отскока пули в соседнего зомби (Bullet).
+			modifiers["ricochet"] = true
+		"critical_shot":
+			# 20% шанс урона ×2.5 с жёлтой цифрой (Bullet).
+			modifiers["critical_shot"] = true
+		"vampirism":
+			# Убийство зомби лечит героя на +2 HP (Bullet -> Player.heal).
+			modifiers["vampirism"] = true
+		"cassette_grenade":
+			# Граната при взрыве разбрасывает 3 мини-осколка (Player.throw_grenade).
+			modifiers["cassette_grenade"] = true
 		_:
 			push_warning("GameManager.apply_upgrade_card(): неизвестная карточка '%s'." % card_id)
 			return false

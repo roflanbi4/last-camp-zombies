@@ -1573,6 +1573,10 @@ func _refresh_offscreen_indicators() -> void:
 	_indicator_directions.clear()
 	_indicator_fill_colors.clear()
 	_indicator_outline_colors.clear()
+	# Поверх открытых окон «ГЕРОЙ» / «ПАУЗА» стрелки-указатели не рисуем.
+	if _hero_panel_open or _pause_open:
+		_indicator_layer.queue_redraw()
+		return
 	var viewport: Viewport = get_viewport()
 	if viewport == null:
 		return
@@ -1627,6 +1631,9 @@ func _edge_point(center: Vector2, dir: Vector2, view_size: Vector2) -> Vector2:
 ## для сундуков и ярко-зелёные для выживших (цвета берутся из параллельных массивов).
 func _draw_offscreen_indicators() -> void:
 	if _indicator_layer == null:
+		return
+	# Не рисуем жёлтые/зелёные стрелки поверх окна прокачки героя и окна паузы.
+	if _hero_panel_open or _pause_open:
 		return
 	for i in _indicator_positions.size():
 		var pos: Vector2 = _indicator_positions[i]

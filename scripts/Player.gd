@@ -69,10 +69,16 @@ const WEAPON_TEXTURE_PATHS: Dictionary = {
 	WEAPON_SHOTGUN: "res://assets/sprites/weapon_shotgun.png",
 	WEAPON_RIFLE: "res://assets/sprites/weapon_rifle.png",
 }
-## Позиция оружия в руках относительно центра игрока (руки справа от тела).
-const WEAPON_HAND_OFFSET: Vector2 = Vector2(11.0, 2.0)
-## Смещение рукояти оружия влево от «острия» спрайта (пиксели).
-const WEAPON_GRIP_OFFSET_X: float = -2.0
+## Позиция оружия в руках относительно центра игрока (уровень рук справа от тела).
+const WEAPON_HAND_OFFSET: Vector2 = Vector2(10.0, 3.0)
+## Рукоять каждого оружия в пикселях от левого края спрайта (спрайты смотрят вправо).
+## Спрайт рисуется от offset = (−grip_x, −высота/2), поэтому вращение идёт вокруг
+## точки хвата: пушка «крепится за рукоятку», а не за дуло.
+const WEAPON_GRIP_X: Dictionary = {
+	WEAPON_PISTOL: 4.0,
+	WEAPON_SHOTGUN: 9.0,
+	WEAPON_RIFLE: 8.0,
+}
 ## Слой отрисовки оружия (поверх тела игрока, под бейджем рюкзака).
 const WEAPON_Z_INDEX: int = 1
 ## Скорость доворота оружия к цели (доля остатка угла в секунду) и период
@@ -184,6 +190,33 @@ const SHADOW_OVAL_HEIGHT: float = 8.0
 
 ## «Магнит мусорщика» (карточка scavenger_magnet): множитель радиуса добычи.
 const SCAVENGER_GATHER_RADIUS_MULTIPLIER: float = 2.0
+
+## --- Карточки Пакета 3: модификаторы стрельбы героя -------------------------
+## «Снайперская кучность»: разброс −45%, дальность полёта пуль +35%.
+const SNIPER_SPREAD_MULTIPLIER: float = 0.55
+const SNIPER_RANGE_MULTIPLIER: float = 1.35
+## «Сверхзвуковые пули»: скорость +45%, урон +10%.
+const SUPERSONIC_SPEED_MULTIPLIER: float = 1.45
+const SUPERSONIC_DAMAGE_MULTIPLIER: float = 1.1
+## «Скорострельный затвор»: интервал перезарядки всех пушек −20%.
+const FAST_RELOAD_MULTIPLIER: float = 0.8
+## «Бронебойные пули»: +1 пробитый зомби насквозь.
+const ARMOR_PIERCING_BONUS: int = 1
+## «Критический выстрел»: 20% шанс нанести ×2.5 урона.
+const SHOT_CRIT_CHANCE: float = 0.2
+const SHOT_CRIT_MULTIPLIER: float = 2.5
+## «Вампиризм»: +2 HP за убийство зомби и цвет всплывающего «+N».
+const VAMPIRISM_HEAL: int = 2
+const HEAL_TEXT_COLOR: Color = Color(0.4, 1.0, 0.45)
+const HEAL_TEXT_OFFSET_Y: float = -26.0
+## «Кассетная граната»: 3 мини-осколка вокруг точки взрыва (урон, радиус, отступ).
+const GRENADE_SHARD_COUNT: int = 3
+const GRENADE_SHARD_DAMAGE: int = 30
+const GRENADE_SHARD_RADIUS: float = 45.0
+const GRENADE_SHARD_DISTANCE: float = 55.0
+const GRENADE_SHARD_FLASH_TIME: float = 0.22
+const GRENADE_SHARD_SEGMENTS: int = 14
+const GRENADE_SHARD_FLASH_COLOR: Color = Color(1.0, 0.65, 0.2, 0.5)
 
 ## Разведдрон: летит по орбите вокруг игрока, когда модуль has_drone_module активен.
 const DRONE_ORBIT_RADIUS: float = 34.0
@@ -717,6 +750,21 @@ func take_damage(amount: int) -> void:
 	player_hp_changed.emit(current_hp, max_hp)
 
 
+## Лечит игрока (карточка «Вампиризм»): +amount HP, не выше max_hp.
+## Показывает зелёное «+N» и обновляет полоску HP/сигнал для HUD.
+func heal(amount: int) -> void:
+	if is_dead or amount <= 0:
+		return
+	var before: int = current_hp
+	current_hp = mini(current_hp + amount, max_hp)
+	var healed: int = current_hp - before
+	if healed <= 0:
+		return
+	_refresh_hp_bar()
+	player_hp_changed.emit(current_hp, max_hp)
+	FloatingText.spawn(get_parent(), global_position + Vector2(0.0, HEAL_TEXT_OFFSET_Y), "+%d" % healed, HEAL_TEXT_COLOR)
+
+
 ## Жив ли игрок (удобно для зомби-охранников и внешних систем).
 func is_alive() -> bool:
 	return not is_dead
@@ -1006,6 +1054,9 @@ func throw_grenade() -> bool:
 			continue
 		if enemy.global_position.distance_squared_to(center) <= radius_sq and enemy.has_method("take_damage"):
 			enemy.take_damage(GRENADE_DAMAGE)
+	# «Кассетная граната»: 3 мини-осколка разлетаются вокруг точки взрыва.
+	if bool(GameManager.get_modifier("cassette_grenade", false)):
+		_spawn_grenade_shards(center)
 	_play_grenade_flash(center)
 	_play_explosion_shockwave(center)
 	_spawn_grenade_scorch(center)
@@ -1013,6 +1064,50 @@ func throw_grenade() -> bool:
 	# Тряска камеры для ощущения мощности взрыва.
 	_add_camera_shake(GRENADE_SHAKE_STRENGTH, GRENADE_SHAKE_TIME)
 	return true
+
+
+## «Кассетная граната»: GRENADE_SHARD_COUNT мини-осколков равномерно по кругу
+## вокруг точки взрыва; каждый бьёт зомби в своём маленьком радиусе и вспыхивает.
+func _spawn_grenade_shards(center: Vector2) -> void:
+	for i in GRENADE_SHARD_COUNT:
+		var angle: float = TAU * float(i) / float(GRENADE_SHARD_COUNT)
+		var shard_center: Vector2 = center + Vector2.RIGHT.rotated(angle) * GRENADE_SHARD_DISTANCE
+		_damage_enemies_in_radius(shard_center, GRENADE_SHARD_RADIUS, GRENADE_SHARD_DAMAGE)
+		_play_grenade_shard_flash(shard_center)
+
+
+## Наносит урон всем живым зомби в радиусе radius вокруг точки center.
+func _damage_enemies_in_radius(center: Vector2, radius: float, amount: int) -> void:
+	if amount <= 0 or radius <= 0.0:
+		return
+	var radius_sq: float = radius * radius
+	for node in get_tree().get_nodes_in_group(ENEMIES_GROUP):
+		if not node is Node2D:
+			continue
+		var enemy: Node2D = node as Node2D
+		if enemy.has_method("is_dead") and enemy.is_dead():
+			continue
+		if enemy.global_position.distance_squared_to(center) <= radius_sq and enemy.has_method("take_damage"):
+			enemy.take_damage(amount)
+
+
+## Маленькая оранжевая вспышка мини-осколка (Polygon2D, гаснет через Tween).
+func _play_grenade_shard_flash(center: Vector2) -> void:
+	if get_parent() == null:
+		return
+	var flash: Polygon2D = Polygon2D.new()
+	flash.name = "GrenadeShardFlash"
+	var points: PackedVector2Array = PackedVector2Array()
+	for i in GRENADE_SHARD_SEGMENTS:
+		var angle: float = TAU * float(i) / float(GRENADE_SHARD_SEGMENTS)
+		points.append(Vector2.RIGHT.rotated(angle) * GRENADE_SHARD_RADIUS)
+	flash.polygon = points
+	flash.color = GRENADE_SHARD_FLASH_COLOR
+	get_parent().add_child(flash)
+	flash.global_position = center
+	var tween: Tween = flash.create_tween()
+	tween.tween_property(flash, "modulate:a", 0.0, GRENADE_SHARD_FLASH_TIME)
+	tween.tween_callback(flash.queue_free)
 
 
 func _get_grenade_target() -> Vector2:
@@ -1143,19 +1238,25 @@ func get_weapon_stats(weapon_id: String) -> Dictionary:
 	return WEAPON_STATS.get(weapon_id, WEAPON_STATS[WEAPON_PISTOL]) as Dictionary
 
 
-## Урон одной пули оружия с учётом прокачки героя (hero_damage_mult: +20% за уровень).
+## Урон одной пули оружия с учётом прокачки героя (hero_damage_mult: +20% за уровень)
+## и карточки «Сверхзвуковые пули» (+10% урона).
 func get_weapon_damage(weapon_id: String) -> int:
 	var stats: Dictionary = get_weapon_stats(weapon_id)
 	var mult: float = float(GameManager.get_modifier("hero_damage_mult", 1.0))
+	if bool(GameManager.get_modifier("supersonic_bullets", false)):
+		mult *= SUPERSONIC_DAMAGE_MULTIPLIER
 	return maxi(int(round(float(stats.get("damage", 1)) * mult)), 1)
 
 
-## Интервал между выстрелами активного оружия, сек (модуль «Разведдрон» ускоряет вдвое).
+## Интервал между выстрелами активного оружия, сек (модуль «Разведдрон» ускоряет вдвое,
+## карточка «Скорострельный затвор» сокращает перезарядку всех пушек на 20%).
 func get_weapon_fire_interval() -> float:
 	var stats: Dictionary = get_weapon_stats(GameManager.get_active_weapon())
 	var interval: float = float(stats.get("interval", 0.65))
 	if bool(GameManager.get_modifier("has_drone_module", false)):
 		interval *= 0.5
+	if bool(GameManager.get_modifier("fast_reload", false)):
+		interval *= FAST_RELOAD_MULTIPLIER
 	return interval
 
 
@@ -1220,7 +1321,17 @@ func _spawn_weapon_shot(stats: Dictionary, weapon_id: String, base_dir: Vector2)
 		return
 	var pellets: int = maxi(int(stats.get("pellets", 1)), 1)
 	var spread_rad: float = deg_to_rad(float(stats.get("spread", 0.0)))
+	# «Снайперская кучность»: разброс пуль −45%.
+	if bool(GameManager.get_modifier("sniper_accuracy", false)):
+		spread_rad *= SNIPER_SPREAD_MULTIPLIER
 	var damage: int = get_weapon_damage(weapon_id)
+	# Модификаторы пуль героя из карточек Пакета 3 (читаются один раз на выстрел).
+	var speed_mult: float = SUPERSONIC_SPEED_MULTIPLIER if bool(GameManager.get_modifier("supersonic_bullets", false)) else 1.0
+	var lifetime_mult: float = SNIPER_RANGE_MULTIPLIER if bool(GameManager.get_modifier("sniper_accuracy", false)) else 1.0
+	var pierce: int = ARMOR_PIERCING_BONUS if bool(GameManager.get_modifier("armor_piercing", false)) else 0
+	var has_ricochet: bool = bool(GameManager.get_modifier("ricochet", false))
+	var crit_chance: float = SHOT_CRIT_CHANCE if bool(GameManager.get_modifier("critical_shot", false)) else 0.0
+	var lifesteal: int = VAMPIRISM_HEAL if bool(GameManager.get_modifier("vampirism", false)) else 0
 	var dir_for_angle: Vector2 = base_dir if base_dir.length_squared() > 0.0001 else _last_move_dir
 	var base_angle: float = dir_for_angle.angle()
 	for i in pellets:
@@ -1232,6 +1343,16 @@ func _spawn_weapon_shot(stats: Dictionary, weapon_id: String, base_dir: Vector2)
 			angle = base_angle + randf_range(-spread_rad, spread_rad)
 		var shot_dir: Vector2 = Vector2.RIGHT.rotated(angle)
 		var instance: Node = bullet_scene.instantiate()
+		# Параметры пули задаём до add_child(), чтобы _ready() сразу взял дальность.
+		if instance is Bullet:
+			var bullet: Bullet = instance as Bullet
+			bullet.speed *= speed_mult
+			bullet.lifetime_mult = lifetime_mult
+			bullet.pierce_left = pierce
+			bullet.ricochet = has_ricochet
+			bullet.crit_chance = crit_chance
+			bullet.crit_multiplier = SHOT_CRIT_MULTIPLIER
+			bullet.lifesteal = lifesteal
 		get_parent().add_child(instance)
 		if instance is Node2D:
 			(instance as Node2D).global_position = global_position
@@ -1258,7 +1379,8 @@ func _setup_weapon_visual() -> void:
 
 
 ## Меняет текстуру оружия в руках под ключ оружия из GameManager.
-## Рукоять ставится в точку хвата: offset = (WEAPON_GRIP_OFFSET_X, -высота/2).
+## Рукоять ставится в точку хвата: offset = (−grip_x, −высота/2), где grip_x —
+## положение рукояти в спрайте конкретной пушки (WEAPON_GRIP_X).
 func _apply_weapon_texture(weapon_id: String) -> void:
 	if _weapon_sprite == null:
 		return
@@ -1266,7 +1388,8 @@ func _apply_weapon_texture(weapon_id: String) -> void:
 	var texture: Texture2D = load(path) as Texture2D
 	_weapon_sprite.texture = texture
 	if texture != null:
-		_weapon_sprite.offset = Vector2(WEAPON_GRIP_OFFSET_X, -float(texture.get_height()) * 0.5)
+		var grip_x: float = float(WEAPON_GRIP_X.get(weapon_id, 4.0))
+		_weapon_sprite.offset = Vector2(-grip_x, -float(texture.get_height()) * 0.5)
 
 
 ## HUD купил/выбрал другое оружие: обновляем спрайт и сбрасываем незаконченную очередь.
@@ -1321,7 +1444,9 @@ func _update_weapon_aim(delta: float) -> void:
 		return
 	var target_angle: float = aim_dir.angle()
 	_weapon_sprite.rotation = lerp_angle(_weapon_sprite.rotation, target_angle, clampf(WEAPON_AIM_TURN_SPEED * delta, 0.0, 1.0))
-	_weapon_sprite.flip_v = absf(_weapon_sprite.rotation) > PI * 0.5
+	# Взгляд вправо (cos >= 0) — пушка нормальная; взгляд влево (cos < 0) —
+	# переворачиваем спрайт вертикально, чтобы оружие не было вверх ногами.
+	_weapon_sprite.flip_v = cos(_weapon_sprite.rotation) < 0.0
 
 
 ## Создаёт PointLight2D вспышки у оружия (радиальный градиент, аддитивный режим).
