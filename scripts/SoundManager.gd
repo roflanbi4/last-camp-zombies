@@ -35,7 +35,7 @@ var _streams: Dictionary = {}
 var _players: Array[AudioStreamPlayer] = []
 var _next_player: int = 0
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
-## Ручной Mute игрока (кнопка 🔊/🔇 в HUD) — сохраняется при возврате фокуса.
+## Ручной Mute игрока (ползунок громкости в окне паузы) — сохраняется при возврате фокуса.
 var _manual_muted: bool = false
 ## Временное авто-глушение при потере фокуса окна/вкладки.
 var _focus_muted: bool = false
@@ -91,7 +91,8 @@ func set_master_muted(muted: bool) -> void:
 	set_manual_muted(muted)
 
 
-## Ручной Mute игрока (кнопка звука в HUD): запоминается отдельно от фокус-глушения.
+## Ручной Mute игрока (синхронизирован с ползунком громкости в окне паузы):
+## запоминается отдельно от фокус-глушения.
 func set_manual_muted(muted: bool) -> void:
 	_manual_muted = muted
 	_apply_effective_mute()

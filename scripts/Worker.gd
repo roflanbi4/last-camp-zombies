@@ -455,7 +455,7 @@ func _update_backpack_visuals() -> void:
 	if icon_key != _backpack_badge_icon_key:
 		_set_backpack_badge_icons(icon_key)
 	if wood_count > 0 and scrap_count > 0:
-		_backpack_badge_label.text = "%d+%d/%d" % [wood_count, scrap_count, backpack.size()]
+		_backpack_badge_label.text = "%d+%d/%d" % [wood_count, scrap_count, max_capacity]
 	else:
 		_backpack_badge_label.text = "%d/%d" % [backpack.size(), max_capacity]
 	_layout_backpack_badge()

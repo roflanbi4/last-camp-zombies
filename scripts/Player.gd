@@ -983,9 +983,13 @@ func _find_nearest_enemy(radius: float) -> Node2D:
 func _on_auto_fire_tick() -> void:
 	if is_dead:
 		return
-	# Модуль «Разведдрон» ускоряет автострельбу вдвое.
+	# Модуль «Разведдрон» ускоряет автострельбу вдвое. Меняем wait_time только
+	# при фактической смене интервала, чтобы не сбрасывать фазу таймера каждый выстрел.
+	var desired_interval: float = AUTO_FIRE_INTERVAL
 	if bool(GameManager.get_modifier("has_drone_module", false)):
-		_auto_fire_timer.wait_time = AUTO_FIRE_INTERVAL * 0.5
+		desired_interval *= 0.5
+	if _auto_fire_timer != null and not is_equal_approx(_auto_fire_timer.wait_time, desired_interval):
+		_auto_fire_timer.wait_time = desired_interval
 	if bullet_scene == null or get_parent() == null:
 		return
 	var target: Node2D = _find_nearest_enemy(AUTO_FIRE_RANGE)
@@ -1100,7 +1104,7 @@ func _update_backpack_visuals() -> void:
 	if icon_key != _backpack_badge_icon_key:
 		_set_backpack_badge_icons(icon_key)
 	if wood_count > 0 and scrap_count > 0:
-		_backpack_badge_label.text = "%d+%d/%d" % [wood_count, scrap_count, backpack.size()]
+		_backpack_badge_label.text = "%d+%d/%d" % [wood_count, scrap_count, max_capacity]
 	else:
 		_backpack_badge_label.text = "%d/%d" % [backpack.size(), max_capacity]
 	_layout_backpack_badge()

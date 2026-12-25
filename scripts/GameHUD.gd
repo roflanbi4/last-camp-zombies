@@ -13,10 +13,20 @@ const PLAYER_GROUP: String = "player"
 const CAMPFIRE_GROUP: String = "campfire"
 
 ## Джойстик: размер базы, радиус ручки, мёртвая зона (доля радиуса), отступ от края.
-const JOY_SIZE: float = 160.0
-const JOY_KNOB_RADIUS: float = 36.0
+const JOY_SIZE: float = 200.0
+const JOY_KNOB_RADIUS: float = 44.0
 const JOY_DEADZONE: float = 0.15
 const EDGE_MARGIN: float = 24.0
+## Отступ базы джойстика от левого и нижнего края экрана (px): стик сдвинут
+## дальше от самого угла, чтобы большому пальцу было удобно его удерживать.
+const JOY_OFFSET_LEFT: float = 52.0
+const JOY_OFFSET_BOTTOM: float = 52.0
+## Плавающий стик: доли ширины (x) и высоты (y) экрана, задающие левую нижнюю
+## зону — касание в любой её точке переносит центр джойстика под палец игрока.
+const JOY_FLOAT_ZONE_MAX_X: float = 0.45
+const JOY_FLOAT_ZONE_MIN_Y: float = 0.35
+## Время плавного переноса базы джойстика под палец, сек.
+const JOY_FLOAT_MOVE_TIME: float = 0.08
 ## Размер кнопок действий (уменьшены на ~25% от 200x64).
 const BUTTON_SIZE: Vector2 = Vector2(150.0, 48.0)
 ## Шрифт кнопок действий (13 px вместо прежних 18 px).
@@ -71,8 +81,7 @@ const AD_BUTTON_SIZE: Vector2 = Vector2(147.0, 36.0)
 const AD_BUTTON_FONT_SIZE: int = 13
 const AD_BUTTON_MARGIN_H: float = 8.0
 const AD_BUTTON_MARGIN_V: float = 4.0
-## Парный блок кнопок в правом верхнем углу (звук 🔊 и пауза ||): единые размер,
-## шрифт, отступы и StyleBoxFlat, чтобы обе кнопки выглядели как одна пара.
+## Кнопка паузы «||» в правом верхнем углу: размер, шрифт, отступы и StyleBoxFlat.
 const TOP_RIGHT_BUTTON_SIZE: Vector2 = Vector2(38.0, 28.0)
 const TOP_RIGHT_BUTTON_FONT_SIZE: int = 16
 const TOP_RIGHT_BUTTON_MARGIN_H: float = 6.0
@@ -81,14 +90,7 @@ const TOP_RIGHT_BUTTON_GAP: int = 6
 ## Дополнительный отступ блока TopRightButtons от правого края экрана (px),
 ## чтобы кнопка паузы «||» не прижималась к самой границе и не обрезалась.
 const TOP_RIGHT_EXTRA_MARGIN: float = 12.0
-const MUTE_ICON_ON: String = "🔊"
-const MUTE_ICON_OFF: String = "🔇"
 const PAUSE_BUTTON_TEXT: String = "||"
-## Алиасы прежних констант (значения совпадают с парными кнопками правого угла).
-const MUTE_BUTTON_SIZE: Vector2 = TOP_RIGHT_BUTTON_SIZE
-const MUTE_BUTTON_FONT_SIZE: int = TOP_RIGHT_BUTTON_FONT_SIZE
-const MUTE_BUTTON_MARGIN_H: float = TOP_RIGHT_BUTTON_MARGIN_H
-const MUTE_BUTTON_MARGIN_V: float = TOP_RIGHT_BUTTON_MARGIN_V
 const PAUSE_BUTTON_SIZE: Vector2 = TOP_RIGHT_BUTTON_SIZE
 const PAUSE_BUTTON_FONT_SIZE: int = TOP_RIGHT_BUTTON_FONT_SIZE
 const PAUSE_BUTTON_MARGIN_H: float = TOP_RIGHT_BUTTON_MARGIN_H
@@ -268,6 +270,13 @@ var _joy_base: Control = null
 var _joy_vector: Vector2 = Vector2.ZERO
 var _joy_touch_index: int = -1
 var _joy_mouse_active: bool = false
+## Плавающий стик: касание началось в левой нижней зоне, центр джойстика
+## перенесён под палец игрока (до отпускания).
+var _joy_floating: bool = false
+## Экранная точка, в которую перенесён центр базы при плавающем стике.
+var _joy_float_center: Vector2 = Vector2.ZERO
+## Твин плавного переноса базы джойстика под палец.
+var _joy_reposition_tween: Tween = null
 
 var _wood_label: Label = null
 var _scrap_label: Label = null
@@ -281,7 +290,6 @@ var _dash_progress: ProgressBar = null
 ## Текущее визуальное состояние полосы рывка (true — рывок готов, зелёная заливка).
 var _dash_ready_visual: bool = false
 var _ad_button: Button = null
-var _mute_button: Button = null
 var _pause_button: Button = null
 var _pause_menu: Control = null
 var _pause_open: bool = false
@@ -387,7 +395,6 @@ func _ready() -> void:
 	_on_gears_changed(GameManager.gears)
 	_on_time_updated(DayNightManager.time_left, DayNightManager.get_phase_name())
 	_on_phase_started(DayNightManager.current_wave)
-	_refresh_mute_button()
 	_refresh_supply_ad_button(0.0)
 
 
@@ -445,7 +452,6 @@ func _on_focus_gained() -> void:
 	if YandexSDK.is_ad_running():
 		return
 	SoundManager.set_focus_muted(false)
-	_refresh_mute_button()
 	if _auto_paused_by_focus:
 		_auto_paused_by_focus = false
 		if not _is_blocking_ui_open():
@@ -538,18 +544,13 @@ func _build_top_bar() -> void:
 	_hp_bar.add_theme_stylebox_override("fill", _make_hp_bar_fill())
 	bar.add_child(_hp_bar)
 
-	# Парный блок в правом верхнем углу: кнопки звука и паузы одинакового
-	# размера, высоты и стиля стоят вплотную друг к другу.
+	# Блок в правом верхнем углу: только аккуратная кнопка паузы «||».
 	var top_right: HBoxContainer = HBoxContainer.new()
 	top_right.name = "TopRightButtons"
 	top_right.add_theme_constant_override("separation", TOP_RIGHT_BUTTON_GAP)
 	top_right.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	top_right.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bar.add_child(top_right)
-
-	_mute_button = _make_top_right_button(MUTE_ICON_ON, "MuteButton")
-	_mute_button.pressed.connect(_on_mute_pressed)
-	top_right.add_child(_mute_button)
 
 	_pause_button = _make_top_right_button(PAUSE_BUTTON_TEXT, "PauseButton")
 	_pause_button.pressed.connect(_on_pause_pressed)
@@ -619,10 +620,10 @@ func _build_joystick() -> void:
 	_joy_base.anchor_top = 1.0
 	_joy_base.anchor_right = 0.0
 	_joy_base.anchor_bottom = 1.0
-	_joy_base.offset_left = EDGE_MARGIN
-	_joy_base.offset_right = EDGE_MARGIN + JOY_SIZE
-	_joy_base.offset_top = -(EDGE_MARGIN + JOY_SIZE)
-	_joy_base.offset_bottom = -EDGE_MARGIN
+	_joy_base.offset_left = JOY_OFFSET_LEFT
+	_joy_base.offset_right = JOY_OFFSET_LEFT + JOY_SIZE
+	_joy_base.offset_top = -(JOY_OFFSET_BOTTOM + JOY_SIZE)
+	_joy_base.offset_bottom = -JOY_OFFSET_BOTTOM
 	_joy_base.mouse_filter = Control.MOUSE_FILTER_STOP
 	_joy_base.focus_mode = Control.FOCUS_NONE
 	_joy_base.gui_input.connect(_on_joystick_gui_input)
@@ -1133,11 +1134,14 @@ func _make_pause_volume_row() -> HBoxContainer:
 
 
 ## Ползунок громкости: линейное значение 0..1 -> dB шины Master (0 — тишина).
+## Ручной Mute синхронизирован с ползунком: нулевая громкость = ручной Mute,
+## поэтому mute и слайдер всегда согласованы (возврат фокуса/реклама не
+## «включают» звук, пока ползунок опущен в ноль).
 func _on_volume_changed(value: float) -> void:
 	var clamped: float = clampf(value, 0.0, 1.0)
 	# linear_to_db(0) = -inf, поэтому подставляем минимальный безопасный уровень.
 	AudioServer.set_bus_volume_db(0, linear_to_db(maxf(clamped, 0.0001)))
-	AudioServer.set_bus_mute(0, clamped <= PAUSE_MENU_VOLUME_MUTE_THRESHOLD)
+	SoundManager.set_manual_muted(clamped <= PAUSE_MENU_VOLUME_MUTE_THRESHOLD)
 
 
 ## Стиль панели окна паузы: тёмно-графитовый фон, рамка, скругление и тень.
@@ -1602,7 +1606,12 @@ func _make_hud_button_style(bg: Color, border: Color, margin_h: float = 16.0, ma
 
 # --- Джойстик (мышь + касание) --------------------------------------------
 
+## Касания пальцем обрабатываются глобально в _input (плавающий стик по всей
+## левой нижней зоне экрана). Здесь остаётся только мышь для ПК-тестов.
 func _on_joystick_gui_input(event: InputEvent) -> void:
+	# При плавающем стике все события пальца уже обрабатывает _input.
+	if _joy_floating:
+		return
 	if event is InputEventScreenTouch:
 		var touch: InputEventScreenTouch = event as InputEventScreenTouch
 		if touch.pressed and _joy_touch_index == -1:
@@ -1627,10 +1636,99 @@ func _on_joystick_gui_input(event: InputEvent) -> void:
 		_update_joystick((event as InputEventMouseMotion).position)
 
 
+## Глобальная обработка касаний для плавающего джойстика: касание в любой
+## свободной точке левой нижней зоны экрана переносит центр стика под палец,
+## перетаскивание вращает ручку, отпускание возвращает стик на базу.
+func _input(event: InputEvent) -> void:
+	if event is InputEventScreenTouch:
+		var touch: InputEventScreenTouch = event as InputEventScreenTouch
+		if touch.pressed:
+			_try_start_floating_joystick(touch)
+		elif touch.index == _joy_touch_index:
+			_reset_joystick()
+	elif event is InputEventScreenDrag:
+		var drag: InputEventScreenDrag = event as InputEventScreenDrag
+		if drag.index == _joy_touch_index and _joy_floating:
+			_update_joystick_global(drag.position)
+
+
+## Запускает плавающий стик, если палец коснулся свободной точки левой нижней зоны.
+func _try_start_floating_joystick(touch: InputEventScreenTouch) -> void:
+	if _joy_base == null or not _joy_base.visible or _joy_touch_index != -1:
+		return
+	# На паузе и поверх блокирующих экранов (меню, карточки, поражение) стик не трогаем.
+	if get_tree().paused or _is_blocking_ui_open():
+		return
+	# Касание по кнопке HUD (например, «Форсаж Костра») обрабатывает сама кнопка.
+	if _is_touch_on_hud_button(touch.position):
+		return
+	if not _is_in_joystick_float_zone(touch.position):
+		return
+	_joy_touch_index = touch.index
+	_joy_floating = true
+	_joy_float_center = touch.position
+	_move_joystick_base_to(touch.position)
+	_update_joystick_global(touch.position)
+
+
+## Попало ли касание на видимую интерактивную кнопку HUD в зоне стика.
+func _is_touch_on_hud_button(pos: Vector2) -> bool:
+	if _fuel_button != null and _fuel_button.visible and _fuel_button.get_global_rect().has_point(pos):
+		return true
+	return false
+
+
+## Левая нижняя зона экрана, касание в которой поднимает плавающий стик:
+## x < 45% ширины, y > 35% высоты.
+func _is_in_joystick_float_zone(pos: Vector2) -> bool:
+	var view_size: Vector2 = get_viewport().get_visible_rect().size
+	if view_size.x <= 0.0 or view_size.y <= 0.0:
+		return false
+	return pos.x < view_size.x * JOY_FLOAT_ZONE_MAX_X and pos.y > view_size.y * JOY_FLOAT_ZONE_MIN_Y
+
+
+## Плавно переносит базу джойстика так, чтобы её центр оказался в точке center.
+func _move_joystick_base_to(center: Vector2) -> void:
+	if _joy_base == null:
+		return
+	if _joy_reposition_tween != null and _joy_reposition_tween.is_valid():
+		_joy_reposition_tween.kill()
+	var target_pos: Vector2 = center - _joy_base.size * 0.5
+	_joy_reposition_tween = create_tween()
+	_joy_reposition_tween.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	_joy_reposition_tween.tween_property(_joy_base, "position", target_pos, JOY_FLOAT_MOVE_TIME)
+
+
+## Возвращает базу джойстика на штатное место у левого нижнего края экрана.
+func _return_joystick_home() -> void:
+	if _joy_base == null:
+		return
+	if _joy_reposition_tween != null and _joy_reposition_tween.is_valid():
+		_joy_reposition_tween.kill()
+	_joy_reposition_tween = null
+	_joy_base.offset_left = JOY_OFFSET_LEFT
+	_joy_base.offset_right = JOY_OFFSET_LEFT + JOY_SIZE
+	_joy_base.offset_top = -(JOY_OFFSET_BOTTOM + JOY_SIZE)
+	_joy_base.offset_bottom = -JOY_OFFSET_BOTTOM
+
+
 ## Переводит положение ручки в вектор -1..1 и нажимает соответствующие ui_* действия.
 func _update_joystick(local_pos: Vector2) -> void:
 	var radius: float = _joy_base.size.x * 0.5
 	var raw: Vector2 = (local_pos - _joy_base.size * 0.5) / maxf(radius, 1.0)
+	_apply_joystick_vector(raw)
+
+
+## То же, но по экранной (viewport) точке — для плавающего стика.
+func _update_joystick_global(global_pos: Vector2) -> void:
+	var center: Vector2 = _joy_float_center if _joy_floating else _joy_base.get_global_rect().get_center()
+	var radius: float = _joy_base.size.x * 0.5
+	var raw: Vector2 = (global_pos - center) / maxf(radius, 1.0)
+	_apply_joystick_vector(raw)
+
+
+## Применяет нормализованный вектор стика (-1..1) к действиям ui_* и перерисовке.
+func _apply_joystick_vector(raw: Vector2) -> void:
 	if raw.length() > 1.0:
 		raw = raw.normalized()
 	_joy_vector = Vector2.ZERO if raw.length() < JOY_DEADZONE else raw
@@ -1649,13 +1747,18 @@ func _set_action(action: StringName, strength: float) -> void:
 
 
 func _reset_joystick() -> void:
+	var was_floating: bool = _joy_floating
 	_joy_touch_index = -1
 	_joy_mouse_active = false
+	_joy_floating = false
 	_joy_vector = Vector2.ZERO
 	for action in MOVE_ACTIONS:
 		if Input.is_action_pressed(action):
 			Input.action_release(action)
 	if _joy_base != null:
+		# Плавающий стик после отпускания пальца возвращается на базу.
+		if was_floating:
+			_return_joystick_home()
 		_joy_base.queue_redraw()
 
 
@@ -2102,16 +2205,3 @@ func _refresh_supply_ad_button(delta: float) -> void:
 		_ad_button.text = AD_BUTTON_COOLDOWN_TEXT % int(ceil(_supply_ad_cooldown_left))
 	else:
 		_ad_button.text = AD_BUTTON_TEXT
-
-
-## Кнопка Mute: переключает ручной Mute игрока через шину Master.
-func _on_mute_pressed() -> void:
-	SoundManager.toggle_manual_mute()
-	_refresh_mute_button()
-
-
-## Иконка кнопки Mute по текущему ручному состоянию звука.
-func _refresh_mute_button() -> void:
-	if _mute_button == null:
-		return
-	_mute_button.text = MUTE_ICON_OFF if SoundManager.is_manual_muted() else MUTE_ICON_ON

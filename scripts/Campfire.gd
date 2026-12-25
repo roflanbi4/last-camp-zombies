@@ -615,6 +615,9 @@ func revive(ratio: float) -> void:
 	current_hp = maxi(roundi(float(max_hp) * clampf(ratio, 0.0, 1.0)), 1)
 	modulate = Color.WHITE
 	_refresh_hp_bar()
+	# После воскрешения сразу возвращаем ореолу света штатный радиус (с учётом
+	# активного «Форсажа»/тумана), не дожидаясь следующего _process.
+	_update_halo_scale()
 	hp_changed.emit(current_hp, max_hp)
 
 
