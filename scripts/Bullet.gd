@@ -22,6 +22,8 @@ const LIFETIME: float = 2.0
 ## Направление полёта (нормализуется в _ready).
 @export var direction: Vector2 = Vector2.RIGHT
 
+## Зажигательный снаряд (карточка «Зажигательные патроны»): поджигает цель.
+var ignite: bool = false
 var _is_spent: bool = false
 var _life_timer: Timer = null
 
@@ -48,6 +50,11 @@ func launch(dir: Vector2, dmg: int) -> void:
 	rotation = direction.angle()
 
 
+## Включает/выключает поджог цели при попадании (карточка incendiary_ammo).
+func set_ignite(value: bool) -> void:
+	ignite = value
+
+
 ## Возвращает нормализованное направление; вырожденный вектор заменяем вправо.
 func _normalize_direction(vec: Vector2) -> Vector2:
 	if vec.length_squared() > 0.0001:
@@ -61,6 +68,8 @@ func _on_body_entered(body: Node2D) -> void:
 	if not body.has_method("take_damage"):
 		return
 	body.take_damage(damage)
+	if ignite and body.has_method("ignite"):
+		body.ignite()
 	_despawn()
 
 

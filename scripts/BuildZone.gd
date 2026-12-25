@@ -69,6 +69,8 @@ const DELAY_BAR_Z_INDEX: int = 20
 const DELAY_BAR_BG_COLOR: Color = Color(0.08, 0.09, 0.11, 0.9)
 const DELAY_BAR_BORDER_COLOR: Color = Color(0.0, 0.0, 0.0, 0.85)
 const DELAY_BAR_FILL_COLOR: Color = Color(1.0, 0.72, 0.15, 1.0)
+## «Двойной наём» (карточка double_hire): смещение второго рабочего от зоны, px.
+const DOUBLE_HIRE_OFFSET: Vector2 = Vector2(28.0, 0.0)
 
 ## Общий на процесс счётчик построек по типу (ключ — building_name).
 ## Нужен, чтобы одна и та же постройка дорожала при повторных возведениях.
@@ -370,6 +372,8 @@ func _complete() -> void:
 			_enter_upgrade_mode()
 		else:
 			# Многоразовая зона (найм рабочих): сбрасываем прогресс.
+			# Карточка «Двойной наём» нанимает второго рабочего бесплатно.
+			_spawn_extra_hire_if_needed()
 			_built_instance = null
 			_reset_progress()
 		return
@@ -398,6 +402,24 @@ func _spawn_building() -> Node:
 ## Увеличивает счётчик построек этого типа для пересчёта следующей цены.
 func _register_build() -> void:
 	_build_counts[building_name] = get_build_count() + 1
+
+
+## «Двойной наём» (double_hire): при найме рабочего в зоне «worker» спавнит
+## второго рабочего рядом с первым по цене одного (если карточка взята).
+func _spawn_extra_hire_if_needed() -> void:
+	if building_name != "worker":
+		return
+	if not bool(GameManager.get_modifier("double_hire", false)):
+		return
+	if target_scene == null:
+		return
+	var target_parent: Node = get_parent()
+	if target_parent == null:
+		return
+	var instance: Node = target_scene.instantiate()
+	if instance is Node2D:
+		(instance as Node2D).position = position + DOUBLE_HIRE_OFFSET
+	target_parent.add_child(instance)
 
 
 ## Режим улучшения: зона остаётся на месте и копит ресурсы на следующий уровень.
@@ -515,8 +537,9 @@ func _refresh_label() -> void:
 	var scrap_left: int = maxi(get_scrap_cost() - _paid_scrap, 0)
 	var title: String = _display_name(building_name)
 	if _building_level > 0:
-		# В режиме улучшения показываем целевой уровень (Ур. 2, Ур. 3...).
-		title = "%s Ур.%d" % [_display_name(building_name), _building_level + 1]
+		# В режиме улучшения показываем РЕАЛЬНЫЙ текущий уровень стоящего здания
+		# и пометку «(Улучш.)» — например: «Пулемёт Ур.1 (Улучш.)».
+		title = "%s Ур.%d (Улучш.)" % [_display_name(building_name), _building_level]
 	_label.text = _format_cost(wood_left, scrap_left, title)
 	# Цена зелёная, когда ресурсов хватает (GameManager.has_resources), и
 	# бледно-красная, когда не хватает — чтобы случайно не тратить последнее.

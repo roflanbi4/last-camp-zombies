@@ -133,6 +133,19 @@ const FUEL_BURN_TICK: float = 0.5
 const FUEL_BURN_DAMAGE: int = 10
 const ENEMIES_GROUP: String = "enemies"
 
+## «Шоковая волна» (карточка campfire_shockwave): при получении урона Костёр
+## раз в SHOCKWAVE_COOLDOWN секунд испускает волну радиусом SHOCKWAVE_RADIUS,
+## отбрасывающую зомби назад.
+const SHOCKWAVE_RADIUS: float = 160.0
+const SHOCKWAVE_COOLDOWN: float = 10.0
+const SHOCKWAVE_KNOCKBACK_DISTANCE: float = 70.0
+const SHOCKWAVE_FADE_TIME: float = 0.3
+const SHOCKWAVE_COLOR: Color = Color(1.0, 0.85, 0.4, 0.8)
+const SHOCKWAVE_RING_WIDTH: float = 4.0
+const SHOCKWAVE_SEGMENTS: int = 32
+## «Густой туман» (ночной модификатор): множитель радиуса света Костра (−30%).
+const FOG_LIGHT_MULTIPLIER: float = 0.7
+
 ## Компактная оранжево-красная полоска HP над костром (видна, когда HP < максимума).
 const HP_BAR_WIDTH: float = 44.0
 const HP_BAR_HEIGHT: float = 5.0
@@ -171,6 +184,10 @@ var _hp_bar_fill: ColorRect = null
 var _fuel_boost_left: float = 0.0
 ## Таймер периодического поджога зомби во время форсажа.
 var _fuel_burn_timer: Timer = null
+## Остаток перезарядки «Шоковой волны», сек (0.0 — готова).
+var _shockwave_cooldown_left: float = 0.0
+## Последний применённый texture_scale ореола (чтобы не пересчитывать каждый кадр).
+var _halo_scale_applied: float = -1.0
 
 ## Необязательный визуальный узел, который трясётся при ударе.
 @onready var _visual: Node2D = get_node_or_null("Visual") as Node2D
@@ -204,6 +221,9 @@ func _ready() -> void:
 
 ## Живая пульсация огня: масштаб/яркость визуала и энергия ореола по sin().
 func _process(delta: float) -> void:
+	# Перезарядка «Шоковой волны» тикает всегда, даже при низком HP.
+	if _shockwave_cooldown_left > 0.0:
+		_shockwave_cooldown_left = maxf(_shockwave_cooldown_left - delta, 0.0)
 	if _is_destroyed:
 		return
 	# Отсчёт «Форсажа Костра»: по истечении возвращаем радиус света и гасим поджог.
@@ -219,6 +239,7 @@ func _process(delta: float) -> void:
 		# Тёплое «дыхание» яркости: чуть желтее на пике, чуть краснее в спаде.
 		var heat: float = wave * 0.5 + 0.5
 		_visual.modulate = Color(1.0, 0.90 + 0.10 * heat, 0.80 + 0.20 * heat)
+	_update_halo_scale()
 	if _halo != null:
 		var boost_bonus: float = FUEL_ENERGY_BONUS if _fuel_boost_left > 0.0 else 0.0
 		_halo.energy = HALO_ENERGY + wave * PULSE_BRIGHTNESS + boost_bonus
@@ -492,8 +513,63 @@ func take_damage(amount: int) -> void:
 	_play_hit_feedback()
 	_refresh_hp_bar()
 	hp_changed.emit(current_hp, max_hp)
+	_try_trigger_shockwave()
 	if current_hp <= 0:
 		_destroy()
+
+
+# --- «Шоковая волна» (карточка campfire_shockwave) --------------------------
+
+## При получении урона (если взята карточка и перезарядка прошла) испускает
+## ударную волну радиусом SHOCKWAVE_RADIUS, отбрасывающую зомби назад.
+func _try_trigger_shockwave() -> void:
+	if not bool(GameManager.get_modifier("campfire_shockwave", false)):
+		return
+	if _shockwave_cooldown_left > 0.0:
+		return
+	_shockwave_cooldown_left = SHOCKWAVE_COOLDOWN
+	_play_shockwave_visual()
+	if not is_inside_tree():
+		return
+	var radius_sq: float = SHOCKWAVE_RADIUS * SHOCKWAVE_RADIUS
+	for node in get_tree().get_nodes_in_group(ENEMIES_GROUP):
+		if not (node is Node2D):
+			continue
+		var enemy: Node2D = node as Node2D
+		if enemy.has_method("is_dead") and enemy.is_dead():
+			continue
+		if global_position.distance_squared_to(enemy.global_position) > radius_sq:
+			continue
+		if enemy.has_method("receive_shockwave"):
+			enemy.receive_shockwave(global_position, SHOCKWAVE_KNOCKBACK_DISTANCE)
+
+
+## Расширяющееся и гаснущее кольцо ударной волны (Line2D + Tween, без шейдеров).
+func _play_shockwave_visual() -> void:
+	if not is_inside_tree() or get_parent() == null:
+		return
+	var wave_node: Node2D = Node2D.new()
+	wave_node.name = "CampfireShockwave"
+	var points: PackedVector2Array = PackedVector2Array()
+	for i in SHOCKWAVE_SEGMENTS:
+		var angle: float = TAU * float(i) / float(SHOCKWAVE_SEGMENTS)
+		points.append(Vector2.RIGHT.rotated(angle) * SHOCKWAVE_RADIUS)
+	var ring: Line2D = Line2D.new()
+	ring.points = points
+	ring.closed = true
+	ring.width = SHOCKWAVE_RING_WIDTH
+	ring.default_color = SHOCKWAVE_COLOR
+	ring.joint_mode = Line2D.LINE_JOINT_ROUND
+	ring.antialiased = true
+	wave_node.add_child(ring)
+	get_parent().add_child(wave_node)
+	wave_node.global_position = global_position
+	wave_node.scale = Vector2.ONE * 0.25
+	var tween: Tween = wave_node.create_tween()
+	tween.set_parallel(true)
+	tween.tween_property(wave_node, "scale", Vector2.ONE, SHOCKWAVE_FADE_TIME)
+	tween.tween_property(wave_node, "modulate:a", 0.0, SHOCKWAVE_FADE_TIME)
+	tween.finished.connect(wave_node.queue_free)
 
 
 ## Восстанавливает прочность (например, Мастерская / апгрейды). Не выше max_hp.
@@ -659,7 +735,7 @@ func _start_fuel_boost() -> void:
 	_fuel_boost_left = FUEL_BOOST_DURATION
 	if _fuel_burn_timer != null and _fuel_burn_timer.is_stopped():
 		_fuel_burn_timer.start()
-	_apply_fuel_boost_visuals(true)
+	_update_halo_scale()
 	_burn_nearby_zombies()
 
 
@@ -667,13 +743,24 @@ func _end_fuel_boost() -> void:
 	_fuel_boost_left = 0.0
 	if _fuel_burn_timer != null and not _fuel_burn_timer.is_stopped():
 		_fuel_burn_timer.stop()
-	_apply_fuel_boost_visuals(false)
+	_update_halo_scale()
 
 
-## Расширяет/возвращает радиус ореола света костра (×1.5 на время форсажа).
-func _apply_fuel_boost_visuals(active: bool) -> void:
-	if _halo != null and is_instance_valid(_halo):
-		_halo.texture_scale = HALO_TEXTURE_SCALE * (FUEL_LIGHT_MULTIPLIER if active else 1.0)
+## Итоговый масштаб ореола света: ×1.5 на время «Форсажа», ×0.7 в «Густой туман»
+## (ночной модификатор). Применяется только при изменении, чтобы не дёргать свет.
+func _update_halo_scale() -> void:
+	if _halo == null or not is_instance_valid(_halo):
+		return
+	var scale_factor: float = 1.0
+	if _fuel_boost_left > 0.0:
+		scale_factor *= FUEL_LIGHT_MULTIPLIER
+	if DayNightManager.has_night_modifier(DayNightManager.NIGHT_MODIFIER_FOG):
+		scale_factor *= FOG_LIGHT_MULTIPLIER
+	var desired: float = HALO_TEXTURE_SCALE * scale_factor
+	if is_equal_approx(desired, _halo_scale_applied):
+		return
+	_halo_scale_applied = desired
+	_halo.texture_scale = desired
 
 
 func _setup_fuel_burn_timer() -> Timer:

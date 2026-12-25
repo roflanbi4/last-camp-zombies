@@ -61,6 +61,11 @@ const DEFAULT_MODIFIERS: Dictionary = {
 	"has_drone_module": false,
 	"campfire_hp_bonus": 0,
 	"start_wood_bonus": 0,
+	# Карточки-синергии (уникальные, берутся один раз).
+	"incendiary_ammo": false,
+	"scavenger_magnet": false,
+	"campfire_shockwave": false,
+	"double_hire": false,
 }
 
 ## Сигнал о применении карточки улучшения (для логов/HUD).
@@ -208,6 +213,14 @@ func is_upgrade_available(card_id: String) -> bool:
 			return not bool(modifiers["has_grenade_module"])
 		MODULE_DRONE:
 			return not bool(modifiers["has_drone_module"])
+		"incendiary_ammo":
+			return not bool(modifiers["incendiary_ammo"])
+		"scavenger_magnet":
+			return not bool(modifiers["scavenger_magnet"])
+		"campfire_shockwave":
+			return not bool(modifiers["campfire_shockwave"])
+		"double_hire":
+			return not bool(modifiers["double_hire"])
 		_:
 			return true
 
@@ -238,6 +251,18 @@ func apply_upgrade_card(card_id: String) -> bool:
 			modifiers["has_grenade_module"] = true
 		MODULE_DRONE:
 			modifiers["has_drone_module"] = true
+		"incendiary_ammo":
+			# Пулемёт поджигает зомби (Turret/Bullet/Zombie).
+			modifiers["incendiary_ammo"] = true
+		"scavenger_magnet":
+			# ×2 радиус добычи игрока (Player) и сбора шестерёнок (GearPickup).
+			modifiers["scavenger_magnet"] = true
+		"campfire_shockwave":
+			# Костёр раз в 10 с отбрасывает зомби ударной волной (Campfire).
+			modifiers["campfire_shockwave"] = true
+		"double_hire":
+			# Найм рабочих по 2 по цене одного (BuildZone).
+			modifiers["double_hire"] = true
 		_:
 			push_warning("GameManager.apply_upgrade_card(): неизвестная карточка '%s'." % card_id)
 			return false

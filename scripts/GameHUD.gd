@@ -138,6 +138,35 @@ const BOSS_WARNING_BG_COLOR: Color = Color(0.52, 0.05, 0.05, 0.94)
 const BOSS_WARNING_BORDER_COLOR: Color = Color(1.0, 0.25, 0.2, 1.0)
 const BOSS_WARNING_TEXT_COLOR: Color = Color(1.0, 0.92, 0.85)
 
+## Ночной счётчик врагов (под верхней панелью, виден только в фазе NIGHT).
+const ENEMIES_GROUP: String = "enemies"
+const NIGHT_COUNTER_FORMAT: String = "НОЧЬ · Врагов: %d"
+const NIGHT_COUNTER_FONT_SIZE: int = 18
+const NIGHT_COUNTER_TOP_OFFSET: float = 62.0
+const NIGHT_COUNTER_HEIGHT: float = 26.0
+const NIGHT_COUNTER_HALF_WIDTH: float = 140.0
+const NIGHT_COUNTER_COLOR: Color = Color(1.0, 0.55, 0.5)
+## Красная пульсирующая рамка у края экрана, когда зомби ближе DANGER_EDGE_DISTANCE
+## к Костру (кроме случая, когда Костёр разрушен).
+const DANGER_EDGE_DISTANCE: float = 150.0
+const DANGER_EDGE_PULSE_SPEED: float = 3.0
+const DANGER_EDGE_MIN_ALPHA: float = 0.20
+const DANGER_EDGE_MAX_ALPHA: float = 0.60
+const DANGER_EDGE_COLOR: Color = Color(1.0, 0.10, 0.08, 1.0)
+## Плашка ночного модификатора: показывается на 3.5 сек в начале ночи (с 3-й волны).
+const MODIFIER_BANNER_HOLD_TIME: float = 3.5
+const MODIFIER_BANNER_FADE_IN: float = 0.15
+const MODIFIER_BANNER_FADE_OUT: float = 0.35
+const MODIFIER_BANNER_TITLE_FONT_SIZE: int = 28
+const MODIFIER_BANNER_DESC_FONT_SIZE: int = 15
+const MODIFIER_BANNER_BG_COLOR: Color = Color(0.14, 0.08, 0.22, 0.94)
+const MODIFIER_BANNER_BORDER_COLOR: Color = Color(0.72, 0.45, 1.0, 1.0)
+const MODIFIER_BANNER_TITLE_COLOR: Color = Color(0.95, 0.88, 1.0)
+const MODIFIER_BANNER_DESC_COLOR: Color = Color(0.85, 0.82, 0.92)
+## Смещение плашки модификатора вверх от центра экрана, чтобы не перекрывать
+## плашку босса (она ровно в центре).
+const MODIFIER_BANNER_TOP_OFFSET: float = -150.0
+
 const MOVE_ACTIONS: Array[StringName] = [&"ui_left", &"ui_right", &"ui_up", &"ui_down"]
 
 ## Виньетка низкого HP Костра: порог доли HP, скорость пульсации, прозрачность.
@@ -236,6 +265,16 @@ var _bound_campfire: Campfire = null
 ## Плашка «Волна зачищена!» по центру экрана.
 var _wave_cleared_banner: PanelContainer = null
 var _wave_cleared_tween: Tween = null
+## Ночной счётчик врагов под верхней панелью.
+var _night_counter_label: Label = null
+## Красная рамка-предупреждение у края экрана (зомби рядом с Костру).
+var _danger_edge: TextureRect = null
+var _danger_edge_time: float = 0.0
+## Плашка ночного модификатора (заголовок + описание) и её Tween.
+var _modifier_banner: PanelContainer = null
+var _modifier_banner_tween: Tween = null
+var _modifier_banner_title: Label = null
+var _modifier_banner_desc: Label = null
 
 
 func _ready() -> void:
@@ -244,7 +283,9 @@ func _ready() -> void:
 	layer = 10
 	# Виньетка строится первой — она рисуется позади остальных элементов HUD.
 	_build_low_hp_vignette()
+	_build_danger_edge()
 	_build_top_bar()
+	_build_night_counter()
 	_build_joystick()
 	_build_action_buttons()
 	_build_fuel_button()
@@ -253,6 +294,7 @@ func _ready() -> void:
 	_build_offscreen_indicator_layer()
 	_build_boss_banner()
 	_build_wave_cleared_banner()
+	_build_modifier_banner()
 
 	GameManager.resources_changed.connect(_on_resources_changed)
 	GameManager.gears_changed.connect(_on_gears_changed)
@@ -286,6 +328,8 @@ func _process(delta: float) -> void:
 	_refresh_grenade_button()
 	_refresh_fuel_button()
 	_refresh_low_hp_vignette(delta)
+	_refresh_night_counter()
+	_refresh_danger_edge(delta)
 	_refresh_offscreen_indicators()
 	_refresh_tutorial(delta)
 
@@ -709,6 +753,199 @@ func _refresh_low_hp_vignette(delta: float) -> void:
 	_vignette_time += delta
 	var pulse: float = 0.5 + 0.5 * sin(_vignette_time * LOW_HP_VIGNETTE_PULSE_SPEED)
 	_vignette.modulate.a = lerpf(LOW_HP_VIGNETTE_MIN_ALPHA, LOW_HP_VIGNETTE_MAX_ALPHA, pulse)
+
+
+## Красная рамка-предупреждение у края экрана: полноэкранный TextureRect с
+## радиальным градиентом (прозрачный центр -> красные края). Строится рядом с
+## виньеткой низкого HP и показывается в _refresh_danger_edge.
+func _build_danger_edge() -> void:
+	if _danger_edge != null:
+		return
+	var gradient: Gradient = Gradient.new()
+	var edge_color: Color = Color(DANGER_EDGE_COLOR.r, DANGER_EDGE_COLOR.g, DANGER_EDGE_COLOR.b, 1.0)
+	gradient.set_color(0, Color(edge_color.r, edge_color.g, edge_color.b, 0.0))
+	gradient.set_color(1, edge_color)
+	gradient.add_point(0.70, Color(edge_color.r, edge_color.g, edge_color.b, 0.0))
+	gradient.add_point(0.90, Color(edge_color.r, edge_color.g, edge_color.b, 0.65))
+	var texture: GradientTexture2D = GradientTexture2D.new()
+	texture.gradient = gradient
+	texture.width = LOW_HP_VIGNETTE_TEXTURE_SIZE
+	texture.height = LOW_HP_VIGNETTE_TEXTURE_SIZE
+	texture.fill = GradientTexture2D.FILL_RADIAL
+	texture.fill_from = Vector2(0.5, 0.5)
+	texture.fill_to = Vector2(1.0, 0.5)
+	_danger_edge = TextureRect.new()
+	_danger_edge.name = "DangerEdgeWarning"
+	_danger_edge.texture = texture
+	_danger_edge.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_danger_edge.stretch_mode = TextureRect.STRETCH_SCALE
+	_danger_edge.anchor_left = 0.0
+	_danger_edge.anchor_top = 0.0
+	_danger_edge.anchor_right = 1.0
+	_danger_edge.anchor_bottom = 1.0
+	_danger_edge.offset_left = 0.0
+	_danger_edge.offset_top = 0.0
+	_danger_edge.offset_right = 0.0
+	_danger_edge.offset_bottom = 0.0
+	_danger_edge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_danger_edge.modulate.a = 0.0
+	_danger_edge.visible = false
+	add_child(_danger_edge)
+
+
+## Пульсирующая красная рамка, пока хоть один живой зомби ближе DANGER_EDGE_DISTANCE
+## к Костру. При разрушенном Костре и при отсутствии угрозы — скрыта.
+func _refresh_danger_edge(delta: float) -> void:
+	if _danger_edge == null:
+		return
+	if _campfire_destroyed or not _is_enemy_near_campfire():
+		if _danger_edge.visible:
+			_danger_edge.visible = false
+			_danger_edge.modulate.a = 0.0
+		_danger_edge_time = 0.0
+		return
+	_danger_edge.visible = true
+	_danger_edge_time += delta
+	var pulse: float = 0.5 + 0.5 * sin(_danger_edge_time * DANGER_EDGE_PULSE_SPEED)
+	_danger_edge.modulate.a = lerpf(DANGER_EDGE_MIN_ALPHA, DANGER_EDGE_MAX_ALPHA, pulse)
+
+
+## Есть ли живой зомби в радиусе DANGER_EDGE_DISTANCE от Костра.
+func _is_enemy_near_campfire() -> bool:
+	var fire: Campfire = _resolve_campfire()
+	if fire == null or fire.is_destroyed():
+		return false
+	var radius_sq: float = DANGER_EDGE_DISTANCE * DANGER_EDGE_DISTANCE
+	for node in get_tree().get_nodes_in_group(ENEMIES_GROUP):
+		if not (node is Node2D) or node.is_queued_for_deletion():
+			continue
+		if node.has_method("is_dead") and node.is_dead():
+			continue
+		if fire.global_position.distance_squared_to((node as Node2D).global_position) <= radius_sq:
+			return true
+	return false
+
+
+## Ночной счётчик врагов: компактная строка под верхней панелью по центру экрана.
+func _build_night_counter() -> void:
+	if _night_counter_label != null:
+		return
+	_night_counter_label = _make_label(NIGHT_COUNTER_COLOR)
+	_night_counter_label.name = "NightEnemyCounter"
+	_night_counter_label.anchor_left = 0.5
+	_night_counter_label.anchor_right = 0.5
+	_night_counter_label.anchor_top = 0.0
+	_night_counter_label.anchor_bottom = 0.0
+	_night_counter_label.offset_left = -NIGHT_COUNTER_HALF_WIDTH
+	_night_counter_label.offset_right = NIGHT_COUNTER_HALF_WIDTH
+	_night_counter_label.offset_top = NIGHT_COUNTER_TOP_OFFSET
+	_night_counter_label.offset_bottom = NIGHT_COUNTER_TOP_OFFSET + NIGHT_COUNTER_HEIGHT
+	_night_counter_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_night_counter_label.add_theme_font_size_override("font_size", NIGHT_COUNTER_FONT_SIZE)
+	_night_counter_label.visible = false
+	add_child(_night_counter_label)
+
+
+## Показывает/обновляет «НОЧЬ · Врагов: N» в фазе NIGHT, скрывает днём и в сумерках.
+func _refresh_night_counter() -> void:
+	if _night_counter_label == null:
+		return
+	if DayNightManager.get_phase_name() != DayNightManager.PHASE_NIGHT_NAME:
+		_night_counter_label.visible = false
+		return
+	_night_counter_label.visible = true
+	_night_counter_label.text = NIGHT_COUNTER_FORMAT % _count_alive_enemies()
+
+
+## Число живых врагов в группе "enemies" (мёртвые и удаляемые не считаются).
+func _count_alive_enemies() -> int:
+	var count: int = 0
+	for node in get_tree().get_nodes_in_group(ENEMIES_GROUP):
+		if node.is_queued_for_deletion():
+			continue
+		if node.has_method("is_dead") and node.is_dead():
+			continue
+		count += 1
+	return count
+
+
+## Плашка ночного модификатора: заголовок и описание на фиолетовой панели
+## (чуть выше центра экрана, чтобы не перекрывать плашку босса).
+func _build_modifier_banner() -> void:
+	if _modifier_banner != null:
+		return
+	_modifier_banner = PanelContainer.new()
+	_modifier_banner.name = "NightModifierBanner"
+	_modifier_banner.anchor_left = 0.5
+	_modifier_banner.anchor_top = 0.5
+	_modifier_banner.anchor_right = 0.5
+	_modifier_banner.anchor_bottom = 0.5
+	_modifier_banner.offset_left = 0.0
+	_modifier_banner.offset_top = MODIFIER_BANNER_TOP_OFFSET
+	_modifier_banner.offset_right = 0.0
+	_modifier_banner.offset_bottom = MODIFIER_BANNER_TOP_OFFSET
+	_modifier_banner.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_modifier_banner.grow_vertical = Control.GROW_DIRECTION_BOTH
+	_modifier_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var style: StyleBoxFlat = StyleBoxFlat.new()
+	style.bg_color = MODIFIER_BANNER_BG_COLOR
+	style.border_color = MODIFIER_BANNER_BORDER_COLOR
+	style.set_border_width_all(2)
+	style.set_corner_radius_all(12)
+	style.content_margin_left = 22.0
+	style.content_margin_right = 22.0
+	style.content_margin_top = 10.0
+	style.content_margin_bottom = 10.0
+	_modifier_banner.add_theme_stylebox_override("panel", style)
+	var box: VBoxContainer = VBoxContainer.new()
+	box.add_theme_constant_override("separation", 4)
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_modifier_banner_title = _make_banner_label(MODIFIER_BANNER_TITLE_FONT_SIZE, MODIFIER_BANNER_TITLE_COLOR)
+	_modifier_banner_desc = _make_banner_label(MODIFIER_BANNER_DESC_FONT_SIZE, MODIFIER_BANNER_DESC_COLOR)
+	box.add_child(_modifier_banner_title)
+	box.add_child(_modifier_banner_desc)
+	_modifier_banner.add_child(box)
+	_modifier_banner.visible = false
+	_modifier_banner.modulate.a = 0.0
+	add_child(_modifier_banner)
+
+
+## Строка плашки модификатора: по центру, светлая с тёмной обводкой, без перехвата мыши.
+func _make_banner_label(font_size: int, color: Color) -> Label:
+	var label: Label = Label.new()
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	label.add_theme_font_size_override("font_size", font_size)
+	label.add_theme_color_override("font_color", color)
+	label.add_theme_color_override("font_outline_color", Color(0.0, 0.0, 0.0, 0.95))
+	label.add_theme_constant_override("outline_size", 5)
+	return label
+
+
+## Показывает плашку модификатора на MODIFIER_BANNER_HOLD_TIME секунд.
+func _show_modifier_banner(modifier_id: String) -> void:
+	if _modifier_banner == null or _modifier_banner_title == null or _modifier_banner_desc == null:
+		return
+	var info: Dictionary = DayNightManager.get_night_modifier_info(modifier_id)
+	if info.is_empty():
+		return
+	if _modifier_banner_tween != null and _modifier_banner_tween.is_valid():
+		_modifier_banner_tween.kill()
+	_modifier_banner_title.text = str(info.get("title", ""))
+	_modifier_banner_desc.text = str(info.get("desc", ""))
+	_modifier_banner.visible = true
+	_modifier_banner.modulate.a = 0.0
+	_modifier_banner_tween = create_tween()
+	_modifier_banner_tween.tween_property(_modifier_banner, "modulate:a", 1.0, MODIFIER_BANNER_FADE_IN)
+	_modifier_banner_tween.tween_interval(MODIFIER_BANNER_HOLD_TIME)
+	_modifier_banner_tween.tween_property(_modifier_banner, "modulate:a", 0.0, MODIFIER_BANNER_FADE_OUT)
+	_modifier_banner_tween.tween_callback(_hide_modifier_banner)
+
+
+func _hide_modifier_banner() -> void:
+	if _modifier_banner != null:
+		_modifier_banner.visible = false
 
 
 ## Кнопка-подсказка «[E] Подбросить дрова (15 Дер.)» внизу по центру (скрыта по умолчанию).
@@ -1349,14 +1586,21 @@ func _on_phase_started(wave: int) -> void:
 	# Кнопка досрочного старта видна только днём (DAY) и исчезает в DUSK/NIGHT.
 	if _start_wave_button != null:
 		_start_wave_button.visible = phase_name == DayNightManager.PHASE_DAY_NAME
+	var display_name: String = phase_name
 	match phase_name:
 		"DAY":
-			phase_name = "ДЕНЬ"
+			display_name = "ДЕНЬ"
 		"DUSK":
-			phase_name = "СУМЕРКИ"
+			display_name = "СУМЕРКИ"
 		"NIGHT":
-			phase_name = "НОЧЬ"
-	_phase_label.text = "%s · Волна %d" % [phase_name, DayNightManager.current_wave]
+			display_name = "НОЧЬ"
+	_phase_label.text = "%s · Волна %d" % [display_name, DayNightManager.current_wave]
+	# Ночь началась с модификатором (с 3-й волны) — показываем плашку-предупреждение.
+	# DayNightManager выбирает модификатор до отправки night_started, поэтому он уже активен.
+	if phase_name == DayNightManager.PHASE_NIGHT_NAME:
+		var modifier: String = DayNightManager.get_night_modifier()
+		if modifier != DayNightManager.NIGHT_MODIFIER_NONE:
+			_show_modifier_banner(modifier)
 
 
 func _phase_color(phase: String) -> Color:

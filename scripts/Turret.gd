@@ -218,7 +218,11 @@ func _spawn_machinegun_bullet(dir: Vector2) -> void:
 	if instance is Node2D:
 		(instance as Node2D).global_position = global_position
 	if instance is Bullet:
-		(instance as Bullet).launch(dir, _get_effective_damage())
+		var bullet: Bullet = instance as Bullet
+		bullet.launch(dir, _get_effective_damage())
+		# «Зажигательные патроны»: пули пулемёта поджигают зомби.
+		if bool(GameManager.get_modifier("incendiary_ammo", false)):
+			bullet.set_ignite(true)
 
 
 ## Полуугол конуса огнемёта с учётом эволюции (на 3-м уровне — шире).

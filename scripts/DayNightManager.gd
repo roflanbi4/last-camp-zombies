@@ -29,6 +29,35 @@ const PHASE_DAY_NAME: String = "DAY"
 const PHASE_DUSK_NAME: String = "DUSK"
 const PHASE_NIGHT_NAME: String = "NIGHT"
 
+## Ночные модификаторы (случайное событие с 3-й ночи).
+const NIGHT_MODIFIER_NONE: String = ""
+const NIGHT_MODIFIER_FOG: String = "fog"
+const NIGHT_MODIFIER_BLOOD_MOON: String = "blood_moon"
+const NIGHT_MODIFIER_ACID_RAIN: String = "acid_rain"
+## Номер волны, с которой начинают выпадать ночные модификаторы.
+const NIGHT_MODIFIER_MIN_WAVE: int = 3
+## Все возможные ночные модификаторы (из них случайно выбирается один на ночь).
+const NIGHT_MODIFIER_IDS: Array[String] = [
+	NIGHT_MODIFIER_FOG,
+	NIGHT_MODIFIER_BLOOD_MOON,
+	NIGHT_MODIFIER_ACID_RAIN,
+]
+## Тексты для плашки-предупреждения о ночном модификаторе (HUD читает по id).
+const NIGHT_MODIFIER_INFO: Dictionary = {
+	NIGHT_MODIFIER_FOG: {
+		"title": "ГУСТОЙ ТУМАН",
+		"desc": "Свет Костра -30%, но с зомби падает ×2 шестерёнок",
+	},
+	NIGHT_MODIFIER_BLOOD_MOON: {
+		"title": "КРОВАВАЯ ЛУНА",
+		"desc": "Зомби быстрее на +20%, но взрываются при смерти",
+	},
+	NIGHT_MODIFIER_ACID_RAIN: {
+		"title": "КИСЛОТНЫЙ ДОЖДЬ",
+		"desc": "Больше плевунов, но ElectricTrap бьёт в 1.5 раза чаще",
+	},
+}
+
 ## Фазы суток.
 enum Phase { DAY, DUSK, NIGHT }
 
@@ -58,6 +87,8 @@ var _wave_spawns_done: bool = false
 var _wave_cleared: bool = false
 ## Остаток паузы перед рассветом после зачистки (-1.0 — пауза не идёт).
 var _dawn_delay_left: float = -1.0
+## Активный ночной модификатор текущей ночи ("" — нет модификатора).
+var active_night_modifier: String = NIGHT_MODIFIER_NONE
 
 
 func _ready() -> void:
@@ -66,6 +97,7 @@ func _ready() -> void:
 	current_phase = Phase.DAY
 	time_left = DAY_DURATION
 	current_wave = 1
+	active_night_modifier = NIGHT_MODIFIER_NONE
 	_reset_wave_clear_state()
 
 
@@ -84,6 +116,7 @@ func reset_cycle() -> void:
 	time_left = DAY_DURATION
 	current_wave = 1
 	_announced = false
+	active_night_modifier = NIGHT_MODIFIER_NONE
 	_reset_wave_clear_state()
 
 
@@ -136,7 +169,12 @@ func _advance_time(delta: float) -> void:
 			_dawn_delay_left -= delta
 			if _dawn_delay_left <= 0.0:
 				_dawn_delay_left = -1.0
+				# _enter_wave_cleared_day() выставляет фазу DAY с полным таймером
+				# DAY_DURATION (60с). Возвращаемся сразу, чтобы НЕ затереть новый
+				# таймер дня нулём (иначе сумерки наступали бы мгновенно).
 				_enter_wave_cleared_day()
+				time_updated.emit(time_left, get_phase_name())
+				return
 			time_left = 0.0
 			time_updated.emit(time_left, get_phase_name())
 			return
@@ -168,11 +206,14 @@ func _can_start_dawn_delay() -> bool:
 	return not _has_living_enemies()
 
 
-## Досрочный рассвет после зачистки волны: номер волны растёт, включается DAY.
+## Досрочный рассвет после зачистки волны: номер волны растёт, включается DAY
+## с полным таймером дня (DAY_DURATION = 60 сек), чтобы после плашки «Волна
+## зачищена!» игрок получил полноценный день, а не мгновенные сумерки.
 func _enter_wave_cleared_day() -> void:
 	_wave_cleared = true
 	current_wave += 1
 	_enter_phase(Phase.DAY)
+	time_left = DAY_DURATION
 
 
 ## true, если на сцене есть хотя бы один живой враг (группа "enemies").
@@ -200,11 +241,42 @@ func _enter_next_phase() -> void:
 
 
 ## Устанавливает фазу, выставляет её длительность и рассылает сигнал старта.
+## Перед сигналом NIGHT выбирает ночной модификатор (с 3-й волны), чтобы
+## слушатели night_started (HUD, спавнер, ловушки, зомби) видели его сразу.
 func _enter_phase(phase: Phase) -> void:
 	current_phase = phase
 	time_left = _phase_duration(phase)
 	_reset_wave_clear_state()
+	if phase == Phase.NIGHT:
+		_roll_night_modifier()
+	else:
+		active_night_modifier = NIGHT_MODIFIER_NONE
 	_emit_phase_started(phase)
+
+
+## Случайно выбирает ночной модификатор для текущей волны (с 3-й ночи).
+func _roll_night_modifier() -> void:
+	if current_wave < NIGHT_MODIFIER_MIN_WAVE:
+		active_night_modifier = NIGHT_MODIFIER_NONE
+		return
+	active_night_modifier = NIGHT_MODIFIER_IDS.pick_random()
+
+
+## Активный ночной модификатор текущей ночи ("" — без модификатора).
+func get_night_modifier() -> String:
+	return active_night_modifier
+
+
+## true, если сейчас активен указанный ночной модификатор.
+func has_night_modifier(modifier_id: String) -> bool:
+	return active_night_modifier == modifier_id and not modifier_id.is_empty()
+
+
+## Тексты плашки модификатора (title/desc) или пустой словарь для неизвестного id.
+func get_night_modifier_info(modifier_id: String) -> Dictionary:
+	if NIGHT_MODIFIER_INFO.has(modifier_id):
+		return NIGHT_MODIFIER_INFO[modifier_id] as Dictionary
+	return {}
 
 
 func _phase_duration(phase: Phase) -> float:

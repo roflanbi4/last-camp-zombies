@@ -12,6 +12,8 @@ const PLAYER_GROUP: String = "player"
 const GEAR_TEXTURE_PATH: String = "res://assets/sprites/gear_icon.png"
 ## Радиус действия магнита, px.
 const MAGNET_RADIUS: float = 110.0
+## «Магнит мусорщика» (карточка scavenger_magnet): множитель радиуса магнита.
+const SCAVENGER_MAGNET_MULTIPLIER: float = 2.0
 ## Дистанция, на которой шестерёнка считается подобранной, px.
 const COLLECT_RADIUS: float = 14.0
 ## Скорость полёта к игроку: стартовая, максимальная и ускорение, px/с и px/с².
@@ -117,7 +119,7 @@ func _process(delta: float) -> void:
 	if not player_alive:
 		return
 	var dist: float = global_position.distance_to(player.global_position)
-	if dist <= MAGNET_RADIUS:
+	if dist <= _get_magnet_radius():
 		_magnet_speed = minf(_magnet_speed + MAGNET_ACCEL * delta, MAGNET_MAX_SPEED)
 		var step: float = maxf(_magnet_speed, MAGNET_MIN_SPEED) * delta
 		global_position = global_position.move_toward(player.global_position, step)
@@ -125,6 +127,13 @@ func _process(delta: float) -> void:
 		_magnet_speed = 0.0
 	if global_position.distance_to(player.global_position) <= COLLECT_RADIUS:
 		_collect()
+
+
+## Итоговый радиус магнита: ×2 при карточке «Магнит мусорщика».
+func _get_magnet_radius() -> float:
+	if bool(GameManager.get_modifier("scavenger_magnet", false)):
+		return MAGNET_RADIUS * SCAVENGER_MAGNET_MULTIPLIER
+	return MAGNET_RADIUS
 
 
 ## Полёт к игроку в начале дня и подбор по достижении.

@@ -46,6 +46,11 @@ const CARD_POOL: Array = [
 	{"id": "salvage", "title": "Склад металлолома", "desc": "Сразу +30 дерева и +15 металлолома", "icon": ICON_ECONOMY, "category": "economy"},
 	{"id": "grenade_module", "title": "Гранатомёт", "desc": "Активный модуль: граната", "icon": ICON_WEAPON, "category": "weapon"},
 	{"id": "drone_module", "title": "Разведдрон", "desc": "Активный модуль: дрон", "icon": ICON_WEAPON, "category": "weapon"},
+	# --- Карточки-синергии (меняют правила игры) ---
+	{"id": "incendiary_ammo", "title": "Зажигательные патроны", "desc": "Пулемёт поджигает зомби: 5 урона/с в течение 3 с", "icon": ICON_WEAPON, "category": "weapon"},
+	{"id": "scavenger_magnet", "title": "Магнит мусорщика", "desc": "×2 радиус добычи ресурсов и сбора шестерёнок", "icon": ICON_ECONOMY, "category": "economy"},
+	{"id": "campfire_shockwave", "title": "Шоковая волна", "desc": "Костёр раз в 10 с отбрасывает зомби (160 px)", "icon": ICON_DEFENSE, "category": "defense"},
+	{"id": "double_hire", "title": "Двойной наём", "desc": "Рабочие нанимаются по 2 по цене одного", "icon": ICON_ECONOMY, "category": "economy"},
 ]
 
 var _root: Control = null

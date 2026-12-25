@@ -21,6 +21,8 @@ const CHAIN_DAMAGE: int = 10
 const CHAIN_TARGETS: int = 3
 ## Интервал цепной молнии, сек.
 const CHAIN_INTERVAL: float = 1.5
+## «Кислотный дождь» (ночной модификатор): цепная молния бьёт в 1.5 раза чаще.
+const ACID_RAIN_RATE_MULTIPLIER: float = 1.5
 ## Периодичность повторного подтверждения замедления, сек.
 const SLOW_REFRESH_TIME: float = 0.5
 ## Длительность вспышки разряда, сек.
@@ -106,8 +108,31 @@ func _ready() -> void:
 	_sync_collision_radius()
 	_chain_timer = _setup_timer("ChainTimer", CHAIN_INTERVAL, _on_chain_tick)
 	_slow_timer = _setup_timer("SlowTimer", SLOW_REFRESH_TIME, _on_slow_tick)
+	if not DayNightManager.night_started.is_connected(_on_phase_changed):
+		DayNightManager.night_started.connect(_on_phase_changed)
+	if not DayNightManager.day_started.is_connected(_on_phase_changed):
+		DayNightManager.day_started.connect(_on_phase_changed)
+	_apply_chain_interval()
 	_build_range_visuals()
 	_build_trap_light()
+
+
+## Ночь/день сменились — пересчитываем интервал цепной молнии (модификатор дождя).
+func _on_phase_changed(_wave: int) -> void:
+	_apply_chain_interval()
+
+
+## Интервал цепной молнии с учётом «Кислотного дождя» (в 1.5 раза чаще).
+func _apply_chain_interval() -> void:
+	if _chain_timer == null:
+		return
+	var rate_mult: float = ACID_RAIN_RATE_MULTIPLIER if DayNightManager.has_night_modifier(DayNightManager.NIGHT_MODIFIER_ACID_RAIN) else 1.0
+	var wait: float = CHAIN_INTERVAL / rate_mult
+	if is_equal_approx(_chain_timer.wait_time, wait):
+		return
+	_chain_timer.wait_time = wait
+	if not _chain_timer.is_stopped():
+		_chain_timer.start()
 
 
 ## Уменьшает спрайт самой катушки (COIL_SPRITE_SCALE = 0.65), не меняя

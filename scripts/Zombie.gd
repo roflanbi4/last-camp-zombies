@@ -67,6 +67,23 @@ const ZOMBIE_RADIUS: float = 10.0
 const GEAR_CHANCE: float = 0.2
 const GEAR_AMOUNT_NORMAL: int = 1
 const GEAR_AMOUNT_BRUTE: int = 15
+## «Густой туман» (ночной модификатор): множитель шестерёнок с зомби.
+const FOG_GEAR_MULTIPLIER: int = 2
+
+## «Зажигательные патроны»: горение 3 сек, 5 урона раз в секунду, оранжевый оттенок.
+const BURN_DURATION_TICKS: float = 3.0
+const BURN_TICK_INTERVAL: float = 1.0
+const BURN_TICK_DAMAGE: int = 5
+const BURN_TINT: Color = Color(1.0, 0.55, 0.15, 1.0)
+const BURN_TINT_WEIGHT: float = 0.55
+
+## «Кровавая луна» (ночной модификатор): зомби +20% скорости и взрыв при смерти.
+const BLOOD_MOON_SPEED_MULTIPLIER: float = 1.2
+const BLOOD_MOON_EXPLOSION_RADIUS: float = 64.0
+const BLOOD_MOON_EXPLOSION_DAMAGE: int = 20
+const BLOOD_MOON_EXPLOSION_FADE_TIME: float = 0.25
+const BLOOD_MOON_EXPLOSION_COLOR: Color = Color(0.9, 0.15, 0.1, 0.5)
+const BLOOD_MOON_EXPLOSION_SEGMENTS: int = 20
 
 ## Параметры визуального отклика на урон: короткая белая вспышка с возвратом
 ## к прежнему modulate (оттенок типа живёт на спрайте и не затрагивается).
@@ -166,6 +183,11 @@ var _body_radius: float = ZOMBIE_RADIUS
 var _shadow: Polygon2D = null
 ## Группа глаз (Node2D с двумя ColorRect) — повторяет покачивание спрайта.
 var _eyes: Node2D = null
+## Базовый оттенок спрайта по типу (без оранжевого поджога).
+var _base_tint: Color = DEFAULT_TINT
+## Горение от «Зажигательных патронов»: остаток тиков (сек) и таймер следующего тика.
+var _burn_ticks_left: float = 0.0
+var _burn_tick_left: float = 0.0
 
 
 func _ready() -> void:
@@ -189,6 +211,9 @@ func _ready() -> void:
 
 
 func _physics_process(delta: float) -> void:
+	if _is_dead:
+		return
+	_update_burn(delta)
 	if _is_dead:
 		return
 	if is_guard:
@@ -254,6 +279,28 @@ func kill() -> void:
 ## Замедление на долю factor (0.4 = -40% скорости). 0.0 — снять замедление.
 func set_slow(factor: float) -> void:
 	_slow_factor = clampf(factor, 0.0, 0.95)
+
+
+## «Зажигательные патроны»: поджигает зомби — 5 урона раз в секунду в течение
+## 3 секунд, спрайт слегка окрашивается в оранжевый. Повторное попадание
+## обновляет длительность горения.
+func ignite() -> void:
+	if _is_dead:
+		return
+	if _burn_ticks_left <= 0.0:
+		_burn_tick_left = BURN_TICK_INTERVAL
+	_burn_ticks_left = BURN_DURATION_TICKS
+	_refresh_burn_tint()
+
+
+## Отбрасывает зомби от точки source_pos (шоковая волна Костра, 160 px).
+func receive_shockwave(source_pos: Vector2, distance: float) -> void:
+	if _is_dead or distance <= 0.0:
+		return
+	var dir: Vector2 = global_position - source_pos
+	if dir.length_squared() <= 0.0001:
+		dir = Vector2.RIGHT
+	global_position += dir.normalized() * distance
 
 
 func is_dead() -> bool:
@@ -501,6 +548,8 @@ func _apply_stats() -> void:
 	max_hp = maxi(roundi(base_hp * (1.0 + nights * NIGHT_HP_FACTOR)), 1)
 	damage = maxi(roundi(base_damage * (1.0 + nights * NIGHT_DAMAGE_FACTOR)), 1)
 	speed = base_speed * (1.0 + nights * NIGHT_SPEED_FACTOR)
+	if DayNightManager.has_night_modifier(DayNightManager.NIGHT_MODIFIER_BLOOD_MOON):
+		speed *= BLOOD_MOON_SPEED_MULTIPLIER
 	attack_range = base_range
 	# Визуал и коллизия зависят от типа (walker/runner/spitter/brute).
 	_apply_type_visuals()
@@ -555,9 +604,10 @@ func _apply_type_visuals() -> void:
 	var tint: Color = DEFAULT_TINT
 	if TYPE_TINT.has(zombie_type):
 		tint = TYPE_TINT[zombie_type]
+	_base_tint = tint
 	if _sprite != null:
 		_sprite.scale = _base_sprite_scale * _type_scale
-		_sprite.modulate = tint
+		_sprite.modulate = _current_sprite_tint()
 	_body_radius = _base_shape_radius * _type_scale
 	if _collision_shape != null and _collision_shape.shape is CircleShape2D:
 		var circle: CircleShape2D = (_collision_shape.shape as CircleShape2D).duplicate() as CircleShape2D
@@ -587,9 +637,87 @@ func _die() -> void:
 	collision_mask = 0
 	set_physics_process(false)
 	_award_gears()
+	# «Кровавая луна»: при смерти зомби взрывается, раня соседних зомби.
+	if DayNightManager.has_night_modifier(DayNightManager.NIGHT_MODIFIER_BLOOD_MOON):
+		_explode_on_death()
 	_spawn_death_mark()
 	died.emit()
 	queue_free()
+
+
+# --- Горение («Зажигательные патроны») --------------------------------------
+
+## Тикает горение: раз в секунду наносит BURN_TICK_DAMAGE, по истечении
+## BURN_DURATION_TICKS возвращает обычный оттенок спрайта.
+func _update_burn(delta: float) -> void:
+	if _burn_ticks_left <= 0.0:
+		return
+	_burn_tick_left -= delta
+	if _burn_tick_left <= 0.0:
+		_burn_tick_left += BURN_TICK_INTERVAL
+		_burn_ticks_left -= BURN_TICK_INTERVAL
+		take_damage(BURN_TICK_DAMAGE)
+		if _burn_ticks_left <= 0.0 and not _is_dead:
+			_extinguish()
+
+
+func _extinguish() -> void:
+	_burn_ticks_left = 0.0
+	_burn_tick_left = 0.0
+	_refresh_burn_tint()
+
+
+func _refresh_burn_tint() -> void:
+	if _sprite != null and not _is_dead:
+		_sprite.modulate = _current_sprite_tint()
+
+
+## Текущий цвет спрайта: базовый оттенок типа, смешанный с оранжевым при горении.
+func _current_sprite_tint() -> Color:
+	if _burn_ticks_left > 0.0:
+		return _base_tint.lerp(BURN_TINT, BURN_TINT_WEIGHT)
+	return _base_tint
+
+
+# --- Взрыв при смерти («Кровавая луна») ------------------------------------
+
+## Наносит урон соседним живым зомби в радиусе и рисует красную вспышку.
+func _explode_on_death() -> void:
+	_spawn_death_explosion_visual()
+	if not is_inside_tree():
+		return
+	var radius_sq: float = BLOOD_MOON_EXPLOSION_RADIUS * BLOOD_MOON_EXPLOSION_RADIUS
+	for node in get_tree().get_nodes_in_group(ENEMIES_GROUP):
+		if node == self or not (node is Node2D):
+			continue
+		if node.has_method("is_dead") and node.is_dead():
+			continue
+		var enemy: Node2D = node as Node2D
+		if global_position.distance_squared_to(enemy.global_position) > radius_sq:
+			continue
+		if enemy.has_method("take_damage"):
+			enemy.take_damage(BLOOD_MOON_EXPLOSION_DAMAGE)
+
+
+## Полупрозрачный красный круг взрыва, плавно гаснет через Tween.
+func _spawn_death_explosion_visual() -> void:
+	var parent: Node = get_parent()
+	if parent == null or not is_instance_valid(parent) or not parent.is_inside_tree():
+		return
+	var burst: Polygon2D = Polygon2D.new()
+	burst.name = "BloodMoonBurst"
+	burst.color = BLOOD_MOON_EXPLOSION_COLOR
+	var points: PackedVector2Array = PackedVector2Array()
+	for i in BLOOD_MOON_EXPLOSION_SEGMENTS:
+		var angle: float = TAU * float(i) / float(BLOOD_MOON_EXPLOSION_SEGMENTS)
+		points.append(Vector2.RIGHT.rotated(angle) * BLOOD_MOON_EXPLOSION_RADIUS)
+	burst.polygon = points
+	burst.z_index = 1
+	parent.add_child(burst)
+	burst.global_position = global_position
+	var tween: Tween = burst.create_tween()
+	tween.tween_property(burst, "modulate:a", 0.0, BLOOD_MOON_EXPLOSION_FADE_TIME)
+	tween.tween_callback(burst.queue_free)
 
 
 ## Оставляет на земле крошечное пиксельное пятно с косточкой (z_index = -44),
@@ -636,6 +764,9 @@ func _award_gears() -> void:
 	if not is_brute and randf() > GEAR_CHANCE:
 		return
 	var amount: int = GEAR_AMOUNT_BRUTE if is_brute else GEAR_AMOUNT_NORMAL
+	# «Густой туман»: с зомби падает ×2 шестерёнок.
+	if DayNightManager.has_night_modifier(DayNightManager.NIGHT_MODIFIER_FOG):
+		amount *= FOG_GEAR_MULTIPLIER
 	var parent: Node = get_parent()
 	if parent != null and is_instance_valid(parent) and parent.is_inside_tree():
 		GearPickup.spawn(parent, global_position, amount)

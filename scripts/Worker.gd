@@ -80,8 +80,10 @@ var _backpack_origin_x: float = 0.0
 var _backpack_badge: PanelContainer = null
 var _backpack_badge_row: HBoxContainer = null
 var _backpack_badge_label: Label = null
-var _backpack_badge_icon: Control = null
-var _backpack_badge_icon_type: String = ""
+## Иконки в бейдже: одна (wood/scrap) или две (wood + scrap при смешанном грузе).
+var _backpack_badge_icons: Array[Control] = []
+## Текущий набор иконок: "wood", "scrap" или "mixed".
+var _backpack_badge_icon_key: String = ""
 ## Тень под основанием (Polygon2D овал).
 var _shadow: Polygon2D = null
 
@@ -380,8 +382,9 @@ func _play_hit_animation() -> void:
 	_hit_tween.tween_property(_visuals, "scale", base_scale, 0.16)
 
 
-## Обновляет компактный бейдж рюкзака над головой: иконка преобладающего ресурса
-## 9x9 и подпись «N/M» (вместо высокой стопки спрайтов за спиной).
+## Обновляет компактный бейдж рюкзака над головой: иконки ресурсов 9x9 и подпись.
+## Только один тип — одна иконка и «N/M»; дерево и лом вместе — обе иконки и
+## «дерево+лом/всего» (например, «5+5/10»).
 func _update_backpack_visuals() -> void:
 	if _backpack_anchor == null:
 		return
@@ -392,10 +395,15 @@ func _update_backpack_visuals() -> void:
 		_backpack_badge.visible = false
 		return
 	_backpack_badge.visible = true
-	var res_type: String = _dominant_backpack_type()
-	if res_type != _backpack_badge_icon_type:
-		_set_backpack_badge_icon(res_type)
-	_backpack_badge_label.text = "%d/%d" % [backpack.size(), max_capacity]
+	var wood_count: int = _count_backpack_type(GameManager.RES_WOOD)
+	var scrap_count: int = backpack.size() - wood_count
+	var icon_key: String = _badge_icon_key(wood_count, scrap_count)
+	if icon_key != _backpack_badge_icon_key:
+		_set_backpack_badge_icons(icon_key)
+	if wood_count > 0 and scrap_count > 0:
+		_backpack_badge_label.text = "%d+%d/%d" % [wood_count, scrap_count, backpack.size()]
+	else:
+		_backpack_badge_label.text = "%d/%d" % [backpack.size(), max_capacity]
 	_layout_backpack_badge()
 
 
@@ -462,26 +470,43 @@ func _make_badge_icon(res_type: String) -> Control:
 	return square
 
 
-## Меняет иконку бейджа при смене преобладающего типа ресурса.
-func _set_backpack_badge_icon(res_type: String) -> void:
-	_backpack_badge_icon_type = res_type
-	if _backpack_badge_icon != null and is_instance_valid(_backpack_badge_icon):
-		_backpack_badge_icon.queue_free()
-	_backpack_badge_icon = _make_badge_icon(res_type)
-	_backpack_badge_row.add_child(_backpack_badge_icon)
-	_backpack_badge_row.move_child(_backpack_badge_icon, 0)
+## Пересобирает набор иконок бейджа: "wood", "scrap" или "mixed" (обе иконки).
+func _set_backpack_badge_icons(icon_key: String) -> void:
+	_backpack_badge_icon_key = icon_key
+	for icon in _backpack_badge_icons:
+		if icon != null and is_instance_valid(icon):
+			if icon.get_parent() == _backpack_badge_row:
+				_backpack_badge_row.remove_child(icon)
+			icon.queue_free()
+	_backpack_badge_icons.clear()
+	var types: Array[String] = []
+	if icon_key == "mixed":
+		types = [GameManager.RES_WOOD, GameManager.RES_SCRAP]
+	else:
+		types = [icon_key]
+	for i in types.size():
+		var icon: Control = _make_badge_icon(types[i])
+		_backpack_badge_row.add_child(icon)
+		_backpack_badge_row.move_child(icon, i)
+		_backpack_badge_icons.append(icon)
 
 
-## Преобладающий тип ресурса в рюкзаке (при равенстве — дерево).
-func _dominant_backpack_type() -> String:
-	var wood_count: int = 0
+## Ключ набора иконок бейджа по содержимому рюкзака.
+func _badge_icon_key(wood_count: int, scrap_count: int) -> String:
+	if wood_count > 0 and scrap_count > 0:
+		return "mixed"
+	if scrap_count > 0:
+		return GameManager.RES_SCRAP
+	return GameManager.RES_WOOD
+
+
+## Количество ресурса указанного типа в рюкзаке.
+func _count_backpack_type(res_type: String) -> int:
+	var count: int = 0
 	for res in backpack:
-		if res == GameManager.RES_WOOD:
-			wood_count += 1
-	var scrap_count: int = backpack.size() - wood_count
-	if wood_count >= scrap_count:
-		return GameManager.RES_WOOD
-	return GameManager.RES_SCRAP
+		if res == res_type:
+			count += 1
+	return count
 
 
 ## Ставит бейдж над головой по центру якоря (якорь уже зеркалится по X при развороте).

@@ -123,6 +123,9 @@ const SHADOW_Z_INDEX: int = -1
 const SHADOW_OVAL_WIDTH: float = 20.0
 const SHADOW_OVAL_HEIGHT: float = 8.0
 
+## «Магнит мусорщика» (карточка scavenger_magnet): множитель радиуса добычи.
+const SCAVENGER_GATHER_RADIUS_MULTIPLIER: float = 2.0
+
 ## Разведдрон: летит по орбите вокруг игрока, когда модуль has_drone_module активен.
 const DRONE_ORBIT_RADIUS: float = 34.0
 const DRONE_ORBIT_SPEED: float = 2.5
@@ -199,8 +202,14 @@ var _backpack_origin_x: float = 0.0
 var _backpack_badge: PanelContainer = null
 var _backpack_badge_row: HBoxContainer = null
 var _backpack_badge_label: Label = null
-var _backpack_badge_icon: Control = null
-var _backpack_badge_icon_type: String = ""
+## Иконки в бейдже: одна (wood/scrap) или две (wood + scrap при смешанном грузе).
+var _backpack_badge_icons: Array[Control] = []
+## Текущий набор иконок: "wood", "scrap" или "mixed".
+var _backpack_badge_icon_key: String = ""
+## Форма GatherArea (для ×2 радиуса добычи карточкой scavenger_magnet).
+var _gather_shape: CollisionShape2D = null
+var _gather_base_radius: float = 0.0
+var _gather_radius_boosted: bool = false
 ## Счётчик успешных ударов добычи (каждый 3-й — критический).
 var _gather_hit_counter: int = 0
 ## Остаток паузы перед повторным «Рюкзак полон!», сек.
@@ -225,6 +234,7 @@ func _ready() -> void:
 	if _gather_area != null:
 		# Обнаруживаем только узлы ресурсов (слой 3).
 		_gather_area.collision_mask = RESOURCES_LAYER_BIT
+	_setup_gather_radius()
 	add_to_group(PLAYER_GROUP)
 	_camera = get_node_or_null("Camera2D") as Camera2D
 	current_hp = max_hp
@@ -250,6 +260,8 @@ func _physics_process(delta: float) -> void:
 		_full_notify_cooldown_left = maxf(_full_notify_cooldown_left - delta, 0.0)
 	if is_dead:
 		return
+	# Пересчёт радиуса добычи по карточке «Магнит мусорщика» (меняется один раз).
+	_apply_gather_radius()
 	if _invulnerable_left > 0.0:
 		_invulnerable_left = maxf(_invulnerable_left - delta, 0.0)
 		if _invulnerable_left <= 0.0:
@@ -391,6 +403,32 @@ func _update_drone_visual(delta: float) -> void:
 ## Итоговая скорость с учётом апгрейдов (GameManager: player_speed_mult).
 func get_move_speed() -> float:
 	return move_speed * float(GameManager.get_modifier("player_speed_mult", 1.0))
+
+
+## Запоминает базовый радиус GatherArea (CircleShape2D из Player.tscn).
+func _setup_gather_radius() -> void:
+	if _gather_area == null:
+		return
+	var shape_node: CollisionShape2D = _gather_area.get_node_or_null("CollisionShape2D") as CollisionShape2D
+	if shape_node == null or not (shape_node.shape is CircleShape2D):
+		return
+	_gather_shape = shape_node
+	_gather_base_radius = (shape_node.shape as CircleShape2D).radius
+
+
+## «Магнит мусорщика»: ×2 радиуса добычи (новая CircleShape2D, чтобы не менять
+## общий ресурс формы из сцены). Применяется один раз при смене состояния флага.
+func _apply_gather_radius() -> void:
+	if _gather_shape == null or _gather_base_radius <= 0.0:
+		return
+	var boosted: bool = bool(GameManager.get_modifier("scavenger_magnet", false))
+	if boosted == _gather_radius_boosted:
+		return
+	_gather_radius_boosted = boosted
+	var radius: float = _gather_base_radius * (SCAVENGER_GATHER_RADIUS_MULTIPLIER if boosted else 1.0)
+	var circle: CircleShape2D = CircleShape2D.new()
+	circle.radius = radius
+	_gather_shape.shape = circle
 
 
 ## Пробел (ui_accept) или правая кнопка мыши — бросок гранаты, если модуль выдан.
@@ -945,8 +983,9 @@ func _setup_auto_fire_timer() -> Timer:
 	return timer
 
 
-## Обновляет компактный бейдж рюкзака над головой: иконка преобладающего ресурса
-## 9x9 и подпись «N/M» (вместо высокой стопки спрайтов за спиной).
+## Обновляет компактный бейдж рюкзака над головой: иконки ресурсов 9x9 и подпись.
+## Только один тип — одна иконка и «N/M»; дерево и лом вместе — обе иконки и
+## «дерево+лом/всего» (например, «5+5/10»).
 func _update_backpack_visuals() -> void:
 	if _backpack_anchor == null:
 		return
@@ -957,10 +996,15 @@ func _update_backpack_visuals() -> void:
 		_backpack_badge.visible = false
 		return
 	_backpack_badge.visible = true
-	var res_type: String = _dominant_backpack_type()
-	if res_type != _backpack_badge_icon_type:
-		_set_backpack_badge_icon(res_type)
-	_backpack_badge_label.text = "%d/%d" % [backpack.size(), max_capacity]
+	var wood_count: int = _count_backpack_type(GameManager.RES_WOOD)
+	var scrap_count: int = backpack.size() - wood_count
+	var icon_key: String = _badge_icon_key(wood_count, scrap_count)
+	if icon_key != _backpack_badge_icon_key:
+		_set_backpack_badge_icons(icon_key)
+	if wood_count > 0 and scrap_count > 0:
+		_backpack_badge_label.text = "%d+%d/%d" % [wood_count, scrap_count, backpack.size()]
+	else:
+		_backpack_badge_label.text = "%d/%d" % [backpack.size(), max_capacity]
 	_layout_backpack_badge()
 
 
@@ -1027,26 +1071,43 @@ func _make_badge_icon(res_type: String) -> Control:
 	return square
 
 
-## Меняет иконку бейджа при смене преобладающего типа ресурса.
-func _set_backpack_badge_icon(res_type: String) -> void:
-	_backpack_badge_icon_type = res_type
-	if _backpack_badge_icon != null and is_instance_valid(_backpack_badge_icon):
-		_backpack_badge_icon.queue_free()
-	_backpack_badge_icon = _make_badge_icon(res_type)
-	_backpack_badge_row.add_child(_backpack_badge_icon)
-	_backpack_badge_row.move_child(_backpack_badge_icon, 0)
+## Пересобирает набор иконок бейджа: "wood", "scrap" или "mixed" (обе иконки).
+func _set_backpack_badge_icons(icon_key: String) -> void:
+	_backpack_badge_icon_key = icon_key
+	for icon in _backpack_badge_icons:
+		if icon != null and is_instance_valid(icon):
+			if icon.get_parent() == _backpack_badge_row:
+				_backpack_badge_row.remove_child(icon)
+			icon.queue_free()
+	_backpack_badge_icons.clear()
+	var types: Array[String] = []
+	if icon_key == "mixed":
+		types = [GameManager.RES_WOOD, GameManager.RES_SCRAP]
+	else:
+		types = [icon_key]
+	for i in types.size():
+		var icon: Control = _make_badge_icon(types[i])
+		_backpack_badge_row.add_child(icon)
+		_backpack_badge_row.move_child(icon, i)
+		_backpack_badge_icons.append(icon)
 
 
-## Преобладающий тип ресурса в рюкзаке (при равенстве — дерево).
-func _dominant_backpack_type() -> String:
-	var wood_count: int = 0
+## Ключ набора иконок бейджа по содержимому рюкзака.
+func _badge_icon_key(wood_count: int, scrap_count: int) -> String:
+	if wood_count > 0 and scrap_count > 0:
+		return "mixed"
+	if scrap_count > 0:
+		return GameManager.RES_SCRAP
+	return GameManager.RES_WOOD
+
+
+## Количество ресурса указанного типа в рюкзаке.
+func _count_backpack_type(res_type: String) -> int:
+	var count: int = 0
 	for res in backpack:
-		if res == GameManager.RES_WOOD:
-			wood_count += 1
-	var scrap_count: int = backpack.size() - wood_count
-	if wood_count >= scrap_count:
-		return GameManager.RES_WOOD
-	return GameManager.RES_SCRAP
+		if res == res_type:
+			count += 1
+	return count
 
 
 ## Ставит бейдж над головой по центру якоря (якорь уже зеркалится по X при развороте).

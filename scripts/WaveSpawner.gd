@@ -25,6 +25,8 @@ const COUNT_PER_WAVE: int = 4
 ## Доли runner/spitter от общего числа (fraktions).
 const RUNNER_RATIO: float = 0.25
 const SPITTER_RATIO: float = 0.15
+## «Кислотный дождь» (ночной модификатор): множитель числа плевунов в волне.
+const ACID_RAIN_SPITTER_MULTIPLIER: float = 2.5
 ## Ночи, с которых открываются типы.
 const RUNNER_UNLOCK_WAVE: int = 3
 const SPITTER_UNLOCK_WAVE: int = 4
@@ -75,10 +77,13 @@ func _build_wave(wave: int) -> void:
 	var total: int = COUNT_BASE + wave * COUNT_PER_WAVE
 	var runner_count: int = 0
 	var spitter_count: int = 0
+	# «Кислотный дождь»: плевунов заметно больше и они появляются уже с 3-й ночи.
+	var acid_rain: bool = DayNightManager.has_night_modifier(DayNightManager.NIGHT_MODIFIER_ACID_RAIN)
 	if wave >= RUNNER_UNLOCK_WAVE:
 		runner_count = int(floor(float(total) * RUNNER_RATIO))
-	if wave >= SPITTER_UNLOCK_WAVE:
-		spitter_count = int(floor(float(total) * SPITTER_RATIO))
+	if wave >= SPITTER_UNLOCK_WAVE or acid_rain:
+		var spitter_mult: float = ACID_RAIN_SPITTER_MULTIPLIER if acid_rain else 1.0
+		spitter_count = int(floor(float(total) * SPITTER_RATIO * spitter_mult))
 	var brute_count: int = 1 if wave % BRUTE_EVERY_NIGHTS == 0 else 0
 	var walker_count: int = maxi(total - runner_count - spitter_count - brute_count, 0)
 	for _i in walker_count:
