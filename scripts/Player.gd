@@ -78,6 +78,8 @@ const INVULNERABILITY_BLINK_ALPHA: float = 0.35
 const DASH_SPEED_MULTIPLIER: float = 2.8
 const DASH_DURATION: float = 0.18
 const DASH_COOLDOWN: float = 3.0
+## Громкость синтезированного звука рывка («свист ветра»), дБ.
+const DASH_SOUND_DB: float = -6.0
 ## Полупрозрачные белые следы-призраки: интервал спавна, время жизни, цвет и слой.
 const DASH_GHOST_INTERVAL: float = 0.03
 const DASH_GHOST_FADE_TIME: float = 0.28
@@ -329,6 +331,8 @@ func _apply_backpack_facing() -> void:
 	var facing_left: bool = _sprite != null and _sprite.flip_h
 	var base_x: float = absf(_backpack_origin_x)
 	_backpack_anchor.position.x = base_x if facing_left else -base_x
+	# После зеркального сдвига якоря переставляем бейдж, чтобы он остался по центру.
+	_layout_backpack_badge()
 
 
 ## Создаёт компактную тёмную полупрозрачную тень под ногами игрока (оврал, z_index = -1),
@@ -452,6 +456,7 @@ func try_dash() -> bool:
 	_dash_cooldown_left = DASH_COOLDOWN
 	_dash_ghost_timer = 0.0
 	_spawn_dash_ghost()
+	SoundManager.play("dash", DASH_SOUND_DB, 0.05)
 	return true
 
 
@@ -1212,10 +1217,12 @@ func _count_backpack_type(res_type: String) -> int:
 	return count
 
 
-## Ставит бейдж над головой по центру якоря (якорь уже зеркалится по X при развороте).
+## Ставит бейдж над головой по центру персонажа: якорь рюкзака зеркалится по X
+## при развороте (position.x = ±base_x), поэтому компенсируем его сдвиг по X.
 func _layout_backpack_badge() -> void:
 	if _backpack_badge == null or _backpack_anchor == null:
 		return
 	_backpack_badge.reset_size()
 	var top_y: float = BADGE_Y_OFFSET - _backpack_anchor.position.y
-	_backpack_badge.position = Vector2(-_backpack_badge.size.x * 0.5, top_y)
+	var center_x: float = -_backpack_anchor.position.x - _backpack_badge.size.x * 0.5
+	_backpack_badge.position = Vector2(center_x, top_y)

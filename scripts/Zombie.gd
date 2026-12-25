@@ -51,8 +51,8 @@ const TYPE_TINT: Dictionary = {
 	"runner": Color(1.0, 0.6, 0.25, 1.0),
 	"spitter": Color(0.45, 1.0, 0.35, 1.0),
 	"brute": Color(0.65, 0.2, 0.2, 1.0),
-	"golden": Color(1.0, 0.84, 0.22, 1.0),
-	"necromancer": Color(0.62, 0.30, 0.92, 1.0),
+	"golden": Color(2.2, 1.75, 0.25, 1.0),
+	"necromancer": Color(1.0, 1.0, 1.0, 1.0),
 }
 const DEFAULT_TINT: Color = Color(0.45, 0.7, 0.4, 1.0)
 
@@ -102,6 +102,26 @@ const NECROMANCER_SUMMON_TYPE: String = "runner"
 const NECROMANCER_SUMMON_RADIUS: float = 40.0
 const NECROMANCER_SUMMON_TEXT: String = "Призыв!"
 const NECROMANCER_SUMMON_TEXT_COLOR: Color = Color(0.80, 0.55, 1.0)
+## Лимит живых врагов в группе "enemies": при >= NECROMANCER_MAX_ENEMIES Некромант не призывает.
+const NECROMANCER_MAX_ENEMIES: int = 25
+## Уникальный спрайт Некроманта (32x32): тёмный балахон, фиолетовый посох и глаза.
+const NECROMANCER_SPRITE_PATH: String = "res://assets/sprites/zombie_necromancer.png"
+
+## Золотой носильщик: пульсирующее золотое свечение вокруг (PointLight2D, радиус ~45 px).
+const GOLDEN_LIGHT_COLOR: Color = Color(1.0, 0.85, 0.2, 1.0)
+const GOLDEN_LIGHT_ENERGY: float = 1.6
+const GOLDEN_LIGHT_ENERGY_PULSE: float = 0.7
+const GOLDEN_LIGHT_PULSE_SPEED: float = 7.0
+const GOLDEN_LIGHT_TEXTURE_SIZE: int = 64
+## Масштаб текстуры света: радиус = 64 * 1.4 / 2 ≈ 45 px.
+const GOLDEN_LIGHT_TEXTURE_SCALE: float = 1.4
+const GOLDEN_LIGHT_GRADIENT_STOPS: Array = [
+	[0.0, 1.0],
+	[0.35, 0.72],
+	[0.65, 0.34],
+	[0.85, 0.12],
+	[1.0, 0.0],
+]
 
 ## «Зажигательные патроны»: горение 3 сек, 5 урона раз в секунду, оранжевый оттенок.
 const BURN_DURATION_TICKS: float = 3.0
@@ -227,6 +247,13 @@ var _golden_dir_ready: bool = false
 var _golden_escape_left: float = 0.0
 ## Некромант: таймер призыва раннеров.
 var _summon_timer: Timer = null
+## Базовый спрайт зомби из сцены (возвращается, если у типа нет уникального спрайта).
+var _base_sprite_texture: Texture2D = null
+## Загруженный уникальный спрайт Некроманта (кэш, чтобы не грузить каждый раз).
+var _necromancer_texture: Texture2D = null
+## Золотое свечение вокруг золотого носильщика и фаза его пульсации.
+var _golden_light: PointLight2D = null
+var _golden_light_time: float = 0.0
 
 
 func _ready() -> void:
@@ -617,6 +644,7 @@ func _capture_base_visuals() -> void:
 	if _sprite != null:
 		_base_sprite_scale = _sprite.scale
 		_sprite_base_position = _sprite.position
+		_base_sprite_texture = _sprite.texture
 	_collision_shape = get_node_or_null("CollisionShape2D") as CollisionShape2D
 	if _collision_shape != null and _collision_shape.shape is CircleShape2D:
 		_base_shape_radius = (_collision_shape.shape as CircleShape2D).radius
@@ -659,6 +687,7 @@ func _apply_type_visuals() -> void:
 	_base_tint = tint
 	if _sprite != null:
 		_sprite.scale = _base_sprite_scale * _type_scale
+		_apply_type_texture()
 		_sprite.modulate = _current_sprite_tint()
 	_body_radius = _base_shape_radius * _type_scale
 	if _collision_shape != null and _collision_shape.shape is CircleShape2D:
@@ -669,6 +698,69 @@ func _apply_type_visuals() -> void:
 		_shadow.scale = Vector2.ONE * _type_scale
 	if _eyes != null:
 		_eyes.scale = Vector2.ONE * _type_scale
+		# У Некроманта фиолетовые глаза нарисованы на спрайте — красные точки скрываем.
+		_eyes.visible = zombie_type != "necromancer"
+	# Золотой носильщик получает яркое пульсирующее золотое свечение.
+	if zombie_type == "golden":
+		_build_golden_light()
+
+
+## Ставит спрайт по типу: Некроманту — уникальный спрайт, остальным — исходный из сцены.
+func _apply_type_texture() -> void:
+	if _sprite == null:
+		return
+	if zombie_type == "necromancer":
+		if _necromancer_texture == null:
+			_necromancer_texture = load(NECROMANCER_SPRITE_PATH) as Texture2D
+		if _necromancer_texture != null:
+			_sprite.texture = _necromancer_texture
+			return
+	if _base_sprite_texture != null:
+		_sprite.texture = _base_sprite_texture
+
+
+## Создаёт пульсирующее золотое свечение вокруг золотого носильщика (радиус ~45 px).
+func _build_golden_light() -> void:
+	if _golden_light != null and is_instance_valid(_golden_light):
+		return
+	_golden_light = PointLight2D.new()
+	_golden_light.name = "GoldenGlow"
+	_golden_light.texture = _make_golden_light_texture()
+	_golden_light.color = GOLDEN_LIGHT_COLOR
+	_golden_light.energy = GOLDEN_LIGHT_ENERGY
+	_golden_light.texture_scale = GOLDEN_LIGHT_TEXTURE_SCALE
+	_golden_light.blend_mode = Light2D.BLEND_MODE_ADD
+	add_child(_golden_light)
+
+
+## Радиальная текстура золотого света: белый градиент с alpha = 0 на краю.
+func _make_golden_light_texture() -> GradientTexture2D:
+	var gradient: Gradient = Gradient.new()
+	gradient.set_color(0, Color(1.0, 1.0, 1.0, 1.0))
+	gradient.set_color(1, Color(1.0, 1.0, 1.0, 0.0))
+	for stop in GOLDEN_LIGHT_GRADIENT_STOPS:
+		var data: Array = stop as Array
+		var offset: float = float(data[0])
+		if offset <= 0.0 or offset >= 1.0:
+			continue
+		gradient.add_point(offset, Color(1.0, 1.0, 1.0, float(data[1])))
+	var texture: GradientTexture2D = GradientTexture2D.new()
+	texture.gradient = gradient
+	texture.width = GOLDEN_LIGHT_TEXTURE_SIZE
+	texture.height = GOLDEN_LIGHT_TEXTURE_SIZE
+	texture.fill = GradientTexture2D.FILL_RADIAL
+	texture.fill_from = Vector2(0.5, 0.5)
+	texture.fill_to = Vector2(1.0, 0.5)
+	return texture
+
+
+## Пульсирующее золотое свечение: энергия плавно колеблется по sin().
+func _update_golden_light(delta: float) -> void:
+	if _golden_light == null or not is_instance_valid(_golden_light):
+		return
+	_golden_light_time += delta
+	var pulse: float = 0.5 + 0.5 * sin(_golden_light_time * GOLDEN_LIGHT_PULSE_SPEED)
+	_golden_light.energy = GOLDEN_LIGHT_ENERGY + pulse * GOLDEN_LIGHT_ENERGY_PULSE
 
 
 ## Номер волны из DayNightManager (когда зомби заспавнен вручную, без configure()).
@@ -847,6 +939,7 @@ func _process_golden(delta: float) -> void:
 		return
 	velocity = _golden_dir * _effective_speed()
 	move_and_slide()
+	_update_golden_light(delta)
 	# Упёрся в баррикаду/постройку — подворачиваем направление по нормали
 	# столкновения, чтобы проскочить вдоль стены и не застрять.
 	for i in get_slide_collision_count():
@@ -942,11 +1035,28 @@ func _setup_summon_timer() -> Timer:
 func _on_summon_tick() -> void:
 	if _is_dead:
 		return
+	# Лимит призыва: если живых врагов уже >= NECROMANCER_MAX_ENEMIES — не спавним раннеров.
+	if _count_living_enemies() >= NECROMANCER_MAX_ENEMIES:
+		return
 	for _i in NECROMANCER_SUMMON_COUNT:
 		_summon_runner()
 	var parent: Node = get_parent()
 	if parent != null and is_instance_valid(parent) and parent.is_inside_tree():
 		FloatingText.spawn(parent, global_position + Vector2(0.0, DAMAGE_TEXT_OFFSET_Y * _type_scale), NECROMANCER_SUMMON_TEXT, NECROMANCER_SUMMON_TEXT_COLOR)
+
+
+## Количество живых врагов в группе "enemies" (для лимита призыва Некроманта).
+func _count_living_enemies() -> int:
+	if not is_inside_tree():
+		return 0
+	var count: int = 0
+	for node in get_tree().get_nodes_in_group(ENEMIES_GROUP):
+		if node.is_queued_for_deletion():
+			continue
+		if node.has_method("is_dead") and node.is_dead():
+			continue
+		count += 1
+	return count
 
 
 ## Просит WaveSpawner (группа "wave_spawner") создать раннера рядом с некромантом.

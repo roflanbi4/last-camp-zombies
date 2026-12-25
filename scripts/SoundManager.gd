@@ -3,7 +3,8 @@ extends Node
 ##
 ## При старте синтезирует короткие 16-битные моно-эффекты в AudioStreamWAV
 ## (mix_rate = 22050 Гц): выстрел пулемёта, удар топора по дереву, звон по
-## металлу, шипение огнемёта, разряд молнии, постройка здания, подбор шестерёнки.
+## металлу, шипение огнемёта, разряд молнии, постройка здания, подбор шестерёнки,
+## рывок игрока (dash) и ударная волна костра (shockwave).
 ## Звуки проигрываются через пул AudioStreamPlayer (round-robin), чтобы
 ## одновременные выстрелы не обрезали друг друга.
 ##
@@ -29,7 +30,7 @@ const CLANK_DECAYS: Array[float] = [15.0, 21.0, 27.0, 36.0]
 const CLANK_AMPS: Array[float] = [0.45, 0.32, 0.2, 0.1]
 
 ## Имена всех звуков (ключи словаря _streams).
-const SOUND_NAMES: Array[String] = ["shoot", "chop", "clank", "flame", "zap", "build", "gear", "explosion"]
+const SOUND_NAMES: Array[String] = ["shoot", "chop", "clank", "flame", "zap", "build", "gear", "explosion", "dash", "shockwave"]
 
 var _streams: Dictionary = {}
 var _players: Array[AudioStreamPlayer] = []
@@ -151,6 +152,8 @@ func _build_streams() -> void:
 	_streams["build"] = _make_build()
 	_streams["gear"] = _make_gear()
 	_streams["explosion"] = _make_explosion()
+	_streams["dash"] = _make_dash()
+	_streams["shockwave"] = _make_shockwave()
 
 
 ## Пустой буфер нужной длительности (сек).
@@ -291,6 +294,46 @@ func _make_explosion() -> AudioStreamWAV:
 		var rumble: float = lp2 * exp(-t * 7.0) * 2.6
 		var crack: float = _noise() * exp(-t * 80.0) * 0.35
 		samples[i] = clampf(boom + rumble + crack, -1.0, 1.0)
+	return _make_stream(samples)
+
+
+## Рывок игрока (dash): короткий «свист ветра» ~0.16 с — отфильтрованный шум
+## с плавной атакой/спадом и уходящим вверх свистящим тоном.
+func _make_dash() -> AudioStreamWAV:
+	var samples: PackedFloat32Array = _alloc(0.16)
+	var lp: float = 0.0
+	var phase: float = 0.0
+	for i in samples.size():
+		var t: float = float(i) / float(MIX_RATE)
+		# Низкочастотный шум-«порыв ветра».
+		lp += (_noise() - lp) * 0.35
+		# Свистящий тон, ползущий вверх ~900 -> ~1500 Гц (интегрируем фазу).
+		var freq: float = 900.0 + 3800.0 * t
+		phase += TAU * freq / float(MIX_RATE)
+		var whistle: float = sin(phase) * 0.22
+		# Огибающая: 0 -> 1 -> 0 за 0.16 с.
+		var env: float = sin(PI * clampf(t / 0.16, 0.0, 1.0))
+		samples[i] = clampf((lp * 1.15 + whistle) * env, -1.0, 1.0)
+	return _make_stream(samples)
+
+
+## Ударная волна костра (shockwave): низкочастотный энергетический «пульс» ~0.35 с —
+## падающий тон (~150 -> ~40 Гц), низкочастотный рокот и щелчок атаки.
+func _make_shockwave() -> AudioStreamWAV:
+	var samples: PackedFloat32Array = _alloc(0.35)
+	var lp: float = 0.0
+	var phase: float = 0.0
+	for i in samples.size():
+		var t: float = float(i) / float(MIX_RATE)
+		# Тон «пульса» плавно падает со 150 Гц к ~40 Гц.
+		var freq: float = 150.0 * exp(-t * 5.0) + 38.0
+		phase += TAU * freq / float(MIX_RATE)
+		var pulse: float = sin(phase) * exp(-t * 7.0)
+		# Низкочастотный «воздух» ударной волны.
+		lp += (_noise() - lp) * 0.06
+		var air: float = lp * exp(-t * 9.0) * 1.8
+		var click: float = _noise() * exp(-t * 90.0) * 0.25
+		samples[i] = clampf(pulse * 0.85 + air + click, -1.0, 1.0)
 	return _make_stream(samples)
 
 

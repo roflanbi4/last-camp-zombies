@@ -143,6 +143,8 @@ const SHOCKWAVE_FADE_TIME: float = 0.3
 const SHOCKWAVE_COLOR: Color = Color(1.0, 0.85, 0.4, 0.8)
 const SHOCKWAVE_RING_WIDTH: float = 4.0
 const SHOCKWAVE_SEGMENTS: int = 32
+## Громкость синтезированного звука ударной волны, дБ.
+const SHOCKWAVE_SOUND_DB: float = -4.0
 ## «Густой туман» (ночной модификатор): множитель радиуса света Костра (−30%).
 const FOG_LIGHT_MULTIPLIER: float = 0.7
 
@@ -154,6 +156,16 @@ const HP_BAR_BG_COLOR: Color = Color(0.0, 0.0, 0.0, 0.72)
 const HP_BAR_BORDER_COLOR: Color = Color(0.0, 0.0, 0.0, 0.85)
 const HP_BAR_FULL_COLOR: Color = Color(1.0, 0.52, 0.12, 1.0)
 const HP_BAR_EMPTY_COLOR: Color = Color(0.85, 0.12, 0.08, 1.0)
+
+## Тонкая оранжево-золотая полоска остатка «Форсажа Костра» под костром (44x4 px).
+## Появляется во время активного форсажа и плавно тает за FUEL_BOOST_DURATION (6.0 с).
+const FUEL_BAR_WIDTH: float = 44.0
+const FUEL_BAR_HEIGHT: float = 4.0
+const FUEL_BAR_OFFSET_Y: float = 28.0
+const FUEL_BAR_Z_INDEX: int = 6
+const FUEL_BAR_BG_COLOR: Color = Color(0.0, 0.0, 0.0, 0.6)
+const FUEL_BAR_BORDER_COLOR: Color = Color(0.0, 0.0, 0.0, 0.85)
+const FUEL_BAR_FILL_COLOR: Color = Color(1.0, 0.68, 0.15, 1.0)
 
 ## Максимальный запас прочности костра.
 @export var max_hp: int = 500
@@ -182,6 +194,9 @@ var _sparks: CPUParticles2D = null
 ## Полоска HP над костром: корневой узел и цветная заливка.
 var _hp_bar: Node2D = null
 var _hp_bar_fill: ColorRect = null
+## Полоска остатка «Форсажа» под костром: корневой узел и цветная заливка.
+var _fuel_bar: Node2D = null
+var _fuel_bar_fill: ColorRect = null
 ## Остаток «Форсажа Костра», сек (0.0 — не активен).
 var _fuel_boost_left: float = 0.0
 ## Таймер периодического поджога зомби во время форсажа.
@@ -215,6 +230,7 @@ func _ready() -> void:
 	max_hp += int(GameManager.get_modifier("campfire_hp_bonus", 0))
 	current_hp = max_hp
 	_build_hp_bar()
+	_build_fuel_bar()
 	_fuel_burn_timer = _setup_fuel_burn_timer()
 	# Первый hp_changed шлём отложенно: HUD главной сцены успевает подключиться
 	# к сигналу в своём _ready (он выполняется после _ready этого узла).
@@ -233,6 +249,7 @@ func _process(delta: float) -> void:
 		_fuel_boost_left = maxf(_fuel_boost_left - delta, 0.0)
 		if _fuel_boost_left <= 0.0:
 			_end_fuel_boost()
+	_refresh_fuel_bar()
 	_pulse_time += delta
 	var wave: float = sin(_pulse_time * PULSE_SPEED)
 	if _visual != null:
@@ -533,6 +550,7 @@ func _try_trigger_shockwave() -> void:
 	if _shockwave_cooldown_left > 0.0:
 		return
 	_shockwave_cooldown_left = SHOCKWAVE_COOLDOWN
+	SoundManager.play("shockwave", SHOCKWAVE_SOUND_DB, 0.04)
 	_play_shockwave_visual()
 	if not is_inside_tree():
 		return
@@ -712,6 +730,55 @@ func _refresh_hp_bar() -> void:
 		_hp_bar.visible = current_hp < max_hp and not _is_destroyed
 
 
+# --- Полоска «Форсажа» под костром -------------------------------------------
+
+## Создаёт тонкую оранжево-золотую полоску (44x4 px) под костром (скрыта по умолчанию).
+func _build_fuel_bar() -> void:
+	if _fuel_bar != null:
+		return
+	_fuel_bar = Node2D.new()
+	_fuel_bar.name = "FuelBoostBar"
+	_fuel_bar.position = Vector2(0.0, FUEL_BAR_OFFSET_Y)
+	_fuel_bar.z_index = FUEL_BAR_Z_INDEX
+	_fuel_bar.visible = false
+	var origin: Vector2 = Vector2(-FUEL_BAR_WIDTH * 0.5, -FUEL_BAR_HEIGHT * 0.5)
+	var border: ColorRect = ColorRect.new()
+	border.name = "Border"
+	border.color = FUEL_BAR_BORDER_COLOR
+	border.position = origin - Vector2(1.0, 1.0)
+	border.size = Vector2(FUEL_BAR_WIDTH + 2.0, FUEL_BAR_HEIGHT + 2.0)
+	border.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_fuel_bar.add_child(border)
+	var background: ColorRect = ColorRect.new()
+	background.name = "Background"
+	background.color = FUEL_BAR_BG_COLOR
+	background.position = origin
+	background.size = Vector2(FUEL_BAR_WIDTH, FUEL_BAR_HEIGHT)
+	background.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_fuel_bar.add_child(background)
+	_fuel_bar_fill = ColorRect.new()
+	_fuel_bar_fill.name = "Fill"
+	_fuel_bar_fill.color = FUEL_BAR_FILL_COLOR
+	_fuel_bar_fill.position = origin
+	_fuel_bar_fill.size = Vector2(0.0, FUEL_BAR_HEIGHT)
+	_fuel_bar_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_fuel_bar.add_child(_fuel_bar_fill)
+	add_child(_fuel_bar)
+
+
+## Полоска видна только во время активного форсажа; заливка плавно тает
+## пропорционально остатку _fuel_boost_left / FUEL_BOOST_DURATION (за 6.0 с).
+func _refresh_fuel_bar() -> void:
+	if _fuel_bar == null:
+		return
+	var active: bool = _fuel_boost_left > 0.0 and not _is_destroyed
+	_fuel_bar.visible = active
+	if _fuel_bar_fill == null:
+		return
+	var ratio: float = clampf(_fuel_boost_left / maxf(FUEL_BOOST_DURATION, 0.001), 0.0, 1.0)
+	_fuel_bar_fill.size = Vector2(FUEL_BAR_WIDTH * ratio, FUEL_BAR_HEIGHT)
+
+
 # --- «Форсаж Костра» --------------------------------------------------------
 
 ## Можно ли применить «Форсаж Костра»: костёр жив и на складе >= 15 дерева.
@@ -744,6 +811,7 @@ func _start_fuel_boost() -> void:
 	if _fuel_burn_timer != null and _fuel_burn_timer.is_stopped():
 		_fuel_burn_timer.start()
 	_update_halo_scale()
+	_refresh_fuel_bar()
 	_burn_nearby_zombies()
 
 
@@ -752,6 +820,7 @@ func _end_fuel_boost() -> void:
 	if _fuel_burn_timer != null and not _fuel_burn_timer.is_stopped():
 		_fuel_burn_timer.stop()
 	_update_halo_scale()
+	_refresh_fuel_bar()
 
 
 ## Итоговый масштаб ореола света: ×1.5 на время «Форсажа», ×0.7 в «Густой туман»

@@ -370,6 +370,8 @@ func _apply_backpack_facing() -> void:
 	var facing_left: bool = _sprite != null and _sprite.flip_h
 	var base_x: float = absf(_backpack_origin_x)
 	_backpack_anchor.position.x = base_x if facing_left else -base_x
+	# После зеркального сдвига якоря переставляем бейдж, чтобы он остался по центру.
+	_layout_backpack_badge()
 
 
 ## Тип ресурса, которого сейчас меньше на складе (wood vs scrap).
@@ -569,7 +571,9 @@ func _layout_backpack_badge() -> void:
 		return
 	_backpack_badge.reset_size()
 	var top_y: float = BADGE_Y_OFFSET - _backpack_anchor.position.y
-	_backpack_badge.position = Vector2(-_backpack_badge.size.x * 0.5, top_y)
+	# Компенсируем зеркальный сдвиг якоря по X: плашка всегда по центру персонажа.
+	var center_x: float = -_backpack_anchor.position.x - _backpack_badge.size.x * 0.5
+	_backpack_badge.position = Vector2(center_x, top_y)
 
 
 ## Создаёт компактную тень под основанием рабочего (оврал, z_index = -1).

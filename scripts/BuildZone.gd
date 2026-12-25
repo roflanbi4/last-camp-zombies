@@ -542,9 +542,8 @@ func _refresh_label() -> void:
 	var scrap_left: int = maxi(get_scrap_cost() - _paid_scrap, 0)
 	var title: String = _display_name(building_name)
 	if _building_level > 0:
-		# В режиме улучшения показываем РЕАЛЬНЫЙ текущий уровень стоящего здания
-		# и пометку «(Улучш.)» — например: «Пулемёт Ур.1 (Улучш.)».
-		title = "%s Ур.%d (Улучш.)" % [_display_name(building_name), _building_level]
+		# В режиме улучшения показываем переход уровня: «Пулемёт Ур.1 → Ур.2».
+		title = "%s Ур.%d → Ур.%d" % [_display_name(building_name), _building_level, _building_level + 1]
 	_label.text = _format_cost(wood_left, scrap_left, title)
 	# Цена зелёная, когда ресурсов хватает (GameManager.has_resources), и
 	# бледно-красная, когда не хватает — чтобы случайно не тратить последнее.

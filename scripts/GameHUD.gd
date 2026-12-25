@@ -241,6 +241,8 @@ const LOW_HP_VIGNETTE_TEXTURE_SIZE: int = 128
 ## Подсказка «Форсаж Костра»: дистанция до костра, кнопка и её отступ снизу.
 const FUEL_HINT_RADIUS: float = 110.0
 const FUEL_BUTTON_TEXT: String = "[E] Подбросить дрова (15 Дер.)"
+## Текст кнопки на сенсорных устройствах: без клавиши [E], т.к. клавиатуры нет.
+const FUEL_BUTTON_TEXT_TOUCH: String = "Подбросить дрова (15 Дер.)"
 const FUEL_BUTTON_SIZE: Vector2 = Vector2(260.0, 44.0)
 const FUEL_BUTTON_FONT_SIZE: int = 14
 const FUEL_BUTTON_BOTTOM_MARGIN: float = 96.0
@@ -1213,7 +1215,8 @@ func _on_pause_menu_pressed() -> void:
 func _build_fuel_button() -> void:
 	if _fuel_button != null:
 		return
-	_fuel_button = _make_button(FUEL_BUTTON_TEXT)
+	var fuel_text: String = FUEL_BUTTON_TEXT_TOUCH if DisplayServer.is_touchscreen_available() else FUEL_BUTTON_TEXT
+	_fuel_button = _make_button(fuel_text)
 	_fuel_button.name = "FuelBoostButton"
 	_fuel_button.anchor_left = 0.5
 	_fuel_button.anchor_right = 0.5
