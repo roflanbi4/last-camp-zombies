@@ -1,10 +1,20 @@
 extends Node
-## SoundManager — автолоад с процедурными ретро-звуками (без внешних аудиофайлов).
+## SoundManager — автолоад: реальные аудиофайлы из res://assets/sounds/ с запасной
+## процедурной синтезацией (если файла нет).
 ##
-## При старте синтезирует короткие 16-битные моно-эффекты в AudioStreamWAV
-## (mix_rate = 22050 Гц): выстрел пулемёта, удар топора по дереву, звон по
-## металлу, шипение огнемёта, разряд молнии, постройка здания, подбор шестерёнки,
-## рывок игрока (dash) и ударная волна костра (shockwave).
+## Для каждого звука (shoot, chop, clank, flame, zap, build, gear, explosion, dash,
+## shockwave, step, zombie_die) при старте ищется файл
+## res://assets/sounds/<name>.ogg|.mp3|.wav (ResourceLoader.exists()):
+## есть файл — грузится через load(); нет — синтезируется короткий 16-битный моно
+## эффект в AudioStreamWAV (mix_rate = 22050 Гц).
+## Длинный файл flame (~11 с) при play("flame") стартует не с тихого начала, а со
+## случайного момента в середине (1.0..6.0 с, если длина потока > 7.0 с) — плотный
+## выброс пламени сразу, — и обрезается до 0.45 с (CUT_DURATIONS): плавное затухание
+## за последние CUT_FADE_TIME (0.15 с) и stop(), чтобы частые выстрелы огнемёта не
+## наслаивались в гул.
+## Если есть res://assets/sounds/campfire_loop.*, играет отдельный зацикленный плеер
+## CampfireAmbience на шине Master с фоновой громкостью CAMPFIRE_AMBIENCE_DB (-23 дБ):
+## треск костра звучит мягко и ненавязчиво на заднем плане.
 ## Звуки проигрываются через пул AudioStreamPlayer (round-robin), чтобы
 ## одновременные выстрелы не обрезали друг друга.
 ##
@@ -25,6 +35,26 @@ const RNG_SEED: int = 20251223
 const MASTER_BUS_INDEX: int = 0
 ## Общий ослабитель громкости всех звуков (дБ): мягче и не режет слух.
 const MASTER_VOLUME_OFFSET_DB: float = -5.0
+## Папка с реальными аудиофайлами (единые имена <name>.ogg/.mp3/.wav).
+const SOUNDS_DIR: String = "res://assets/sounds/"
+## Расширения, в порядке приоритета: .ogg, затем .mp3, затем .wav.
+const SOUND_EXTENSIONS: Array[String] = ["ogg", "mp3", "wav"]
+## Звук огнемёта и его «сочный» старт: если поток длиннее FLAME_START_MIN_LENGTH (7 с),
+## плеер стартует со случайной позиции из FLAME_START_RANGE (1.0..6.0 с) — сразу
+## плотный выброс пламени, а не тихое начало файла.
+const FLAME_SOUND_NAME: String = "flame"
+const FLAME_START_MIN_LENGTH: float = 7.0
+const FLAME_START_RANGE: Vector2 = Vector2(1.0, 6.0)
+## Длительность обрезки длинных лупов (сек): flame (~11 с) режется до 0.45 с.
+const CUT_DURATIONS: Dictionary = {"flame": 0.45}
+## Плавное затухание громкости в конце обрезки (сек).
+const CUT_FADE_TIME: float = 0.15
+## Насколько тише становится звук за время затухания (дБ, относительно старта).
+const CUT_FADE_OFFSET_DB: float = -30.0
+## Имя файла/плеера фонового треска костра и его фоновая громкость (дБ).
+const CAMPFIRE_LOOP_NAME: String = "campfire_loop"
+const CAMPFIRE_AMBIENCE_NAME: String = "CampfireAmbience"
+const CAMPFIRE_AMBIENCE_DB: float = -23.0
 
 ## Металлические партиалы для звона (частоты, скорости затухания, амплитуды).
 const CLANK_FREQS: Array[float] = [740.0, 1187.0, 1723.0, 2460.0]
@@ -32,12 +62,17 @@ const CLANK_DECAYS: Array[float] = [15.0, 21.0, 27.0, 36.0]
 const CLANK_AMPS: Array[float] = [0.45, 0.32, 0.2, 0.1]
 
 ## Имена всех звуков (ключи словаря _streams).
-const SOUND_NAMES: Array[String] = ["shoot", "chop", "clank", "flame", "zap", "build", "gear", "explosion", "dash", "shockwave"]
+const SOUND_NAMES: Array[String] = ["shoot", "chop", "clank", "flame", "zap", "build", "gear", "explosion", "dash", "shockwave", "step", "zombie_die"]
 
+## Потоки звуков: реальный AudioStream из файла или процедурный AudioStreamWAV.
 var _streams: Dictionary = {}
 var _players: Array[AudioStreamPlayer] = []
 var _next_player: int = 0
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
+## Активные Tween'ы обрезки длинных звуков (ключ — AudioStreamPlayer из пула).
+var _cut_tweens: Dictionary = {}
+## Отдельный плеер фонового треска костра (создаётся, только если есть файл).
+var _campfire_player: AudioStreamPlayer = null
 ## Ручной Mute игрока (ползунок громкости в окне паузы) — сохраняется при возврате фокуса.
 var _manual_muted: bool = false
 ## Временное авто-глушение при потере фокуса окна/вкладки.
@@ -56,11 +91,12 @@ func _ready() -> void:
 
 ## Проигрывает звук по имени. volume_db — громкость (дБ), pitch_variation —
 ## случайный разброс высоты тона (±доля), чтобы повторы не звучали одинаково.
+## pitch_scale — базовый тон (1.0 — как в файле; например, 0.75 для боссов).
 ## Молчит, если шина Master замьючена (например, во время показа рекламы).
-func play(sound_name: String, volume_db: float = 0.0, pitch_variation: float = 0.05) -> void:
+func play(sound_name: String, volume_db: float = 0.0, pitch_variation: float = 0.05, pitch_scale: float = 1.0) -> void:
 	if is_master_muted():
 		return
-	var stream: AudioStreamWAV = _streams.get(sound_name, null) as AudioStreamWAV
+	var stream: AudioStream = _streams.get(sound_name, null) as AudioStream
 	if stream == null:
 		push_warning("SoundManager.play(): неизвестный звук '%s'." % sound_name)
 		return
@@ -68,10 +104,20 @@ func play(sound_name: String, volume_db: float = 0.0, pitch_variation: float = 0
 		return
 	var player: AudioStreamPlayer = _players[_next_player]
 	_next_player = (_next_player + 1) % _players.size()
+	# Прошлый Tween обрезки на этом плеере больше не актуален: иначе он оборвёт
+	# (stop()) уже новый звук, запущенный в переиспользованный плеер.
+	_kill_cut_tween(player)
+	var final_volume_db: float = volume_db + MASTER_VOLUME_OFFSET_DB
 	player.stream = stream
-	player.volume_db = volume_db + MASTER_VOLUME_OFFSET_DB
-	player.pitch_scale = 1.0 + _rng.randf_range(-pitch_variation, pitch_variation)
-	player.play()
+	player.volume_db = final_volume_db
+	player.pitch_scale = maxf(pitch_scale, 0.01) * (1.0 + _rng.randf_range(-pitch_variation, pitch_variation))
+	# Сочный старт огнемёта: длинный файл flame (~11 с) начинаем со случайного
+	# момента в середине, чтобы сразу звучал плотный выброс пламени.
+	if sound_name == FLAME_SOUND_NAME and stream.get_length() > FLAME_START_MIN_LENGTH:
+		player.play(_rng.randf_range(FLAME_START_RANGE.x, FLAME_START_RANGE.y))
+	else:
+		player.play()
+	_apply_cut_if_needed(sound_name, player, final_volume_db)
 
 
 ## Есть ли звук с таким именем (для проверок/тестов).
@@ -79,9 +125,15 @@ func has_sound(sound_name: String) -> bool:
 	return _streams.has(sound_name)
 
 
-## Синтезированный поток по имени (null, если имени нет). Для проверок/тестов.
-func get_stream(sound_name: String) -> AudioStreamWAV:
-	return _streams.get(sound_name, null) as AudioStreamWAV
+## Поток по имени: реальный AudioStream из файла или процедурный AudioStreamWAV
+## (null, если имени нет). Для проверок/тестов.
+func get_stream(sound_name: String) -> AudioStream:
+	return _streams.get(sound_name, null) as AudioStream
+
+
+## Плеер фонового треска костра (null, если файла campfire_loop нет). Для проверок.
+func get_campfire_ambience() -> AudioStreamPlayer:
+	return _campfire_player
 
 
 ## Замьючена ли главная шина (звук отключён, например, рекламой).
@@ -146,16 +198,100 @@ func _build_player_pool() -> void:
 # --- Синтез звуков ----------------------------------------------------------
 
 func _build_streams() -> void:
-	_streams["shoot"] = _make_shoot()
-	_streams["chop"] = _make_chop()
-	_streams["clank"] = _make_clank()
-	_streams["flame"] = _make_flame()
-	_streams["zap"] = _make_zap()
-	_streams["build"] = _make_build()
-	_streams["gear"] = _make_gear()
-	_streams["explosion"] = _make_explosion()
-	_streams["dash"] = _make_dash()
-	_streams["shockwave"] = _make_shockwave()
+	_register_sound("shoot", _make_shoot)
+	_register_sound("chop", _make_chop)
+	_register_sound("clank", _make_clank)
+	_register_sound("flame", _make_flame)
+	_register_sound("zap", _make_zap)
+	_register_sound("build", _make_build)
+	_register_sound("gear", _make_gear)
+	_register_sound("explosion", _make_explosion)
+	_register_sound("dash", _make_dash)
+	_register_sound("shockwave", _make_shockwave)
+	_register_sound("step", _make_step)
+	_register_sound("zombie_die", _make_zombie_die)
+	_build_campfire_ambience()
+
+
+## Регистрирует звук: сначала пробует реальный файл из assets/sounds/,
+## иначе вызывает процедурный генератор synth и кладёт результат в _streams.
+func _register_sound(sound_name: String, synth: Callable) -> void:
+	var real: AudioStream = _load_real_stream(sound_name)
+	if real != null:
+		_streams[sound_name] = real
+		return
+	var generated: AudioStreamWAV = synth.call() as AudioStreamWAV
+	if generated != null:
+		_streams[sound_name] = generated
+
+
+## Ищет реальный файл res://assets/sounds/<name>.ogg|.mp3|.wav (в порядке
+## SOUND_EXTENSIONS) и загружает его через load(). null — файла нет.
+func _load_real_stream(sound_name: String) -> AudioStream:
+	for ext in SOUND_EXTENSIONS:
+		var path: String = SOUNDS_DIR + sound_name + "." + ext
+		if not ResourceLoader.exists(path):
+			continue
+		var resource: Resource = load(path)
+		if resource is AudioStream:
+			return resource as AudioStream
+	return null
+
+
+## Создаёт фоновый зацикленный плеер треска костра, если файл campfire_loop есть.
+func _build_campfire_ambience() -> void:
+	if _campfire_player != null:
+		return
+	var stream: AudioStream = _load_real_stream(CAMPFIRE_LOOP_NAME)
+	if stream == null:
+		return
+	_enable_loop(stream)
+	_campfire_player = AudioStreamPlayer.new()
+	_campfire_player.name = CAMPFIRE_AMBIENCE_NAME
+	_campfire_player.bus = "Master"
+	_campfire_player.volume_db = CAMPFIRE_AMBIENCE_DB
+	_campfire_player.stream = stream
+	add_child(_campfire_player)
+	_campfire_player.play()
+
+
+## Включает бесконечное зацикливание для потока любого поддерживаемого формата.
+func _enable_loop(stream: AudioStream) -> void:
+	if stream is AudioStreamWAV:
+		var wav: AudioStreamWAV = stream as AudioStreamWAV
+		# loop_end у AudioStreamWAV задаётся в кадрах (сэмплы одного канала).
+		var frames: int = int(roundf(wav.get_length() * float(wav.mix_rate)))
+		if frames > 0:
+			wav.loop_begin = 0
+			wav.loop_end = frames
+		wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	elif stream is AudioStreamOggVorbis:
+		(stream as AudioStreamOggVorbis).loop = true
+	elif stream is AudioStreamMP3:
+		(stream as AudioStreamMP3).loop = true
+
+
+## Убивает активный Tween обрезки для плеера (если он ещё жив).
+func _kill_cut_tween(player: AudioStreamPlayer) -> void:
+	var tween: Tween = _cut_tweens.get(player, null) as Tween
+	if tween != null and tween.is_valid():
+		tween.kill()
+	_cut_tweens.erase(player)
+
+
+## Для длинных лупов (CUT_DURATIONS) запускает обрезку: держим громкость, затем
+## плавно гасим за CUT_FADE_TIME (последние 0.15 с из 0.45 с) и вызываем stop().
+func _apply_cut_if_needed(sound_name: String, player: AudioStreamPlayer, start_db: float) -> void:
+	if not CUT_DURATIONS.has(sound_name):
+		return
+	var cut_time: float = float(CUT_DURATIONS[sound_name])
+	var fade_time: float = minf(CUT_FADE_TIME, cut_time)
+	var hold_time: float = maxf(cut_time - fade_time, 0.0)
+	var tween: Tween = create_tween()
+	tween.tween_interval(hold_time)
+	tween.tween_property(player, "volume_db", start_db + CUT_FADE_OFFSET_DB, fade_time)
+	tween.tween_callback(player.stop)
+	_cut_tweens[player] = tween
 
 
 ## Пустой буфер нужной длительности (сек).
@@ -279,6 +415,7 @@ func _make_build() -> AudioStreamWAV:
 
 ## Взрыв гранаты: басовый «бум» с падающим тоном (~110 -> 32 Гц) + низкочастотный
 ## рокочущий шум (двойной low-pass) и короткий щелчок атаки. Длительность ~0.6 с.
+## Выходная амплитуда ослаблена вдвое (* 0.5): мягкий плотный рокот без перегруза.
 func _make_explosion() -> AudioStreamWAV:
 	var samples: PackedFloat32Array = _alloc(0.6)
 	var lp: float = 0.0
@@ -295,7 +432,7 @@ func _make_explosion() -> AudioStreamWAV:
 		lp2 += (lp - lp2) * 0.08
 		var rumble: float = lp2 * exp(-t * 7.0) * 2.6
 		var crack: float = _noise() * exp(-t * 80.0) * 0.35
-		samples[i] = clampf(boom + rumble + crack, -1.0, 1.0)
+		samples[i] = clampf((boom + rumble + crack) * 0.5, -1.0, 1.0)
 	return _make_stream(samples)
 
 
@@ -351,5 +488,43 @@ func _make_gear() -> AudioStreamWAV:
 			var lt: float = t - 0.075
 			s = (_triangle(lt, 1568.0) * 0.5 + sin(TAU * 1568.0 * lt) * 0.5) * exp(-lt * 11.0) * 0.45
 		samples[i] = s
+	return _make_stream(samples)
+
+
+## Шаг по земле (fallback, если нет файла step.*): мягкий низкий «топ» +
+## короткий отфильтрованный шорох травы ~0.11 с, чтобы шаги не резали слух.
+func _make_step() -> AudioStreamWAV:
+	var samples: PackedFloat32Array = _alloc(0.11)
+	var lp: float = 0.0
+	for i in samples.size():
+		var t: float = float(i) / float(MIX_RATE)
+		# Низкочастотный шорох подошвы (однополюсный low-pass по шуму).
+		lp += (_noise() - lp) * 0.18
+		var attack: float = clampf(t / 0.008, 0.0, 1.0)
+		var thud: float = sin(TAU * (95.0 * exp(-t * 30.0) + 50.0) * t) * exp(-t * 42.0) * 0.5
+		var scuff: float = lp * exp(-t * 38.0) * 0.9
+		samples[i] = clampf((thud + scuff) * attack, -1.0, 1.0)
+	return _make_stream(samples)
+
+
+## Смерть зомби (fallback, если нет файла zombie_die.*): короткий низкий глухой
+## хрип-шлепок ~0.25 с — падающий низкий «стон» (~115 -> ~55 Гц), приглушённый
+## low-pass шум-«шлепок» и короткий щелчок атаки. Тихо и мягко, без резких пиков.
+func _make_zombie_die() -> AudioStreamWAV:
+	var samples: PackedFloat32Array = _alloc(0.25)
+	var lp: float = 0.0
+	var phase: float = 0.0
+	for i in samples.size():
+		var t: float = float(i) / float(MIX_RATE)
+		# Низкий падающий «стон» (интегрируем фазу): ~115 Гц -> ~55 Гц.
+		var freq: float = 115.0 * exp(-t * 4.0) + 55.0
+		phase += TAU * freq / float(MIX_RATE)
+		var groan: float = sin(phase) * exp(-t * 11.0) * 0.6
+		# Глухой шлепок: однополюсный low-pass по шуму (мягкий, без «песка»).
+		lp += (_noise() - lp) * 0.12
+		var slap: float = lp * exp(-t * 26.0) * 1.1
+		# Короткий щелчок атаки в самом начале.
+		var click: float = _noise() * exp(-t * 120.0) * 0.25
+		samples[i] = clampf(groan + slap + click, -1.0, 1.0)
 	return _make_stream(samples)
 

@@ -53,7 +53,7 @@ const GRENADE_SHOCKWAVE_END_SCALE: float = 1.35
 const GRENADE_SHOCKWAVE_FILL_COLOR: Color = Color(1.0, 0.45, 0.12, 0.45)
 const GRENADE_SHOCKWAVE_RING_COLOR: Color = Color(1.0, 0.30, 0.10, 0.95)
 const GRENADE_SHOCKWAVE_RING_WIDTH: float = 8.0
-const EXPLOSION_SOUND_DB: float = -2.0
+const EXPLOSION_SOUND_DB: float = -15.0
 ## Обгоревшее пятно на земле после взрыва гранаты: Polygon2D с z_index = -45,
 ## плавно исчезает за SCORCH_FADE_TIME (15 с) через Tween.
 const SCORCH_Z_INDEX: int = -45
@@ -80,6 +80,12 @@ const DASH_DURATION: float = 0.18
 const DASH_COOLDOWN: float = 3.0
 ## Громкость синтезированного звука рывка («свист ветра»), дБ.
 const DASH_SOUND_DB: float = -6.0
+## Звук шагов при ходьбе: интервал (сек), громкость (дБ), разброс тона (доля),
+## минимальная скорость (px/с), ниже которой шаги не звучат.
+const STEP_SOUND_INTERVAL: float = 0.34
+const STEP_SOUND_DB: float = -16.0
+const STEP_SOUND_PITCH_VARIATION: float = 0.12
+const STEP_MIN_SPEED: float = 10.0
 ## Полупрозрачные белые следы-призраки: интервал спавна, время жизни, цвет и слой.
 const DASH_GHOST_INTERVAL: float = 0.03
 const DASH_GHOST_FADE_TIME: float = 0.28
@@ -203,6 +209,8 @@ var _hp_bar: Node2D = null
 var _hp_bar_fill: ColorRect = null
 ## Фаза покачивания при ходьбе.
 var _walk_time: float = 0.0
+## Остаток до следующего звука шага, сек (STEP_SOUND_INTERVAL).
+var _step_sound_timer: float = 0.0
 ## Тень под ногами (Polygon2D овал).
 var _shadow: Polygon2D = null
 ## Разведдрон: узел-тело, пиксельный спрайт корпуса и контактная тень под ним.
@@ -289,7 +297,10 @@ func _physics_process(delta: float) -> void:
 	var input_dir: Vector2 = _read_move_input()
 	if input_dir.length_squared() > 0.0001:
 		_last_move_dir = input_dir.normalized()
-	if _dash_time_left > 0.0:
+	# Флаг «кадр рывка» фиксируем до уменьшения таймера: на последнем кадре рывка
+	# шаги ещё не звучат, даже если _dash_time_left стал нулём.
+	var is_dashing: bool = _dash_time_left > 0.0
+	if is_dashing:
 		# Активный рывок: движение по зафиксированному направлению с ×2.8 скорости
 		# и шлейфом полупрозрачных белых призраков.
 		_dash_time_left = maxf(_dash_time_left - delta, 0.0)
@@ -301,6 +312,7 @@ func _physics_process(delta: float) -> void:
 		_update_walk_animation(delta, input_dir)
 	move_and_slide()
 	_update_drone_visual(delta)
+	_update_step_sound(delta, is_dashing)
 
 
 ## Покачивание при ходьбе (sin * 0.12), плавный возврат на месте и разворот по X.
@@ -319,6 +331,19 @@ func _update_walk_animation(delta: float, input_dir: Vector2) -> void:
 			_sprite.rotation = 0.0
 	# Стопка ресурсов всегда остаётся за спиной: при развороте влево зеркалим X якоря.
 	_apply_backpack_facing()
+
+
+## Звук шагов при ходьбе: каждые STEP_SOUND_INTERVAL (0.34 с), пока игрок жив,
+## реально двигается (velocity.length() > STEP_MIN_SPEED) и не в рывке.
+## В рывке и на месте таймер сбрасывается, чтобы шаг не «догонял» после остановки.
+func _update_step_sound(delta: float, is_dashing: bool) -> void:
+	if is_dead or is_dashing or velocity.length() <= STEP_MIN_SPEED:
+		_step_sound_timer = 0.0
+		return
+	_step_sound_timer -= delta
+	if _step_sound_timer <= 0.0:
+		_step_sound_timer = STEP_SOUND_INTERVAL
+		SoundManager.play("step", STEP_SOUND_DB, STEP_SOUND_PITCH_VARIATION)
 
 
 ## Зеркалит позицию стопки ресурсов при развороте спрайта по горизонтали:

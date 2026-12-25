@@ -166,6 +166,15 @@ const DEATH_MARK_BONE_SIZE: Vector2 = Vector2(4.0, 1.0)
 const DEATH_MARK_SPOT_COLOR: Color = Color(0.22, 0.05, 0.05, 0.75)
 const DEATH_MARK_BONE_COLOR: Color = Color(0.86, 0.83, 0.70, 0.90)
 
+## Звук смерти зомби (SoundManager): обычным — тихо, боссам (brute/necromancer) —
+## тон чуть ниже (pitch 0.75) и на 3 дБ громче.
+const DEATH_SOUND_NAME: String = "zombie_die"
+const DEATH_SOUND_VOLUME_DB: float = -10.0
+const DEATH_SOUND_PITCH_VARIATION: float = 0.14
+const DEATH_SOUND_BOSS_VOLUME_DB: float = -7.0
+const DEATH_SOUND_BOSS_PITCH: float = 0.75
+const DEATH_SOUND_BOSS_TYPES: Array[String] = ["brute", "necromancer"]
+
 ## Компактная полоска HP над зомби (создаётся программно в _ready).
 const HP_BAR_WIDTH: float = 24.0
 const HP_BAR_HEIGHT: float = 4.0
@@ -785,12 +794,22 @@ func _die() -> void:
 	collision_mask = 0
 	set_physics_process(false)
 	_award_gears()
+	_play_death_sound()
 	# «Кровавая луна»: при смерти зомби взрывается, раня соседних зомби.
 	if DayNightManager.has_night_modifier(DayNightManager.NIGHT_MODIFIER_BLOOD_MOON):
 		_explode_on_death()
 	_spawn_death_mark()
 	died.emit()
 	queue_free()
+
+
+## Звук смерти зомби: обычные — SoundManager.play("zombie_die", -10.0, 0.14);
+## боссы (brute, necromancer) — ниже тоном (pitch 0.75) и на 3 дБ громче.
+func _play_death_sound() -> void:
+	if DEATH_SOUND_BOSS_TYPES.has(zombie_type):
+		SoundManager.play(DEATH_SOUND_NAME, DEATH_SOUND_BOSS_VOLUME_DB, DEATH_SOUND_PITCH_VARIATION, DEATH_SOUND_BOSS_PITCH)
+		return
+	SoundManager.play(DEATH_SOUND_NAME, DEATH_SOUND_VOLUME_DB, DEATH_SOUND_PITCH_VARIATION)
 
 
 # --- Горение («Зажигательные патроны») --------------------------------------
