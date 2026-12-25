@@ -32,7 +32,7 @@ const BOLT_FADE_TIME: float = 0.15
 const BOLT_COLOR: Color = Color(0.45, 0.8, 1.0, 0.9)
 const BOLT_WIDTH: float = 2.0
 ## Громкость звука разряда цепной молнии, дБ.
-const ZAP_SOUND_DB: float = -6.0
+const ZAP_SOUND_DB: float = -12.0
 ## Цвет полупрозрачной заливки зоны действия ловушки.
 const ZONE_FILL_COLOR: Color = Color(0.2, 0.7, 1.0, 0.16)
 ## Цвет тонкого полупрозрачного контура кольца радиуса действия.

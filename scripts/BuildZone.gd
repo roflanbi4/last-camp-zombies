@@ -51,6 +51,10 @@ const LABEL_OUTLINE_COLOR: Color = Color(0.0, 0.0, 0.0, 0.9)
 const LABEL_COLOR_ENOUGH: Color = Color(0.45, 1.0, 0.55)
 ## Цвет цены, когда ресурсов не хватает (бледно-красный).
 const LABEL_COLOR_NOT_ENOUGH: Color = Color(1.0, 0.45, 0.45)
+## Группа всех рабочих в лагере (лимит найма в зоне "worker").
+const WORKERS_GROUP: String = "workers"
+## Цвет подписи зоны «Рабочий», когда достигнут лимит (приглушённый серый).
+const LABEL_COLOR_MAXED: Color = Color(0.62, 0.65, 0.7, 0.75)
 ## Громкость звука завершения постройки, дБ.
 const BUILD_SOUND_DB: float = -4.0
 ## Слой плоского наземного объекта: рамка слота под персонажами (z = 0).
@@ -112,6 +116,9 @@ var _zone_expanded: bool = false
 var _delay_bar_root: Node2D = null
 var _delay_bar_fill: ColorRect = null
 var _is_night: bool = false
+## Последнее известное число рабочих (для зоны "worker"): при изменении
+## обновляем подпись и возобновляем оплату, если лимит освободился.
+var _last_worker_count: int = -1
 
 
 func _ready() -> void:
@@ -200,6 +207,7 @@ func _build_delay_bar() -> void:
 ## Каждый кадр плавно заполняет полоску по остатку DelayTimer (0% -> 100%).
 ## Как только задержка прошла (таймер остановлен) или наступила ночь — скрываем.
 func _process(_delta: float) -> void:
+	_sync_worker_label()
 	if _delay_bar_root == null:
 		return
 	var delay_running: bool = _delay_timer != null and not _delay_timer.is_stopped()
@@ -218,6 +226,34 @@ func _hide_delay_bar() -> void:
 		_delay_bar_root.visible = false
 	if _delay_bar_fill != null:
 		_delay_bar_fill.size.x = 0.0
+
+
+## Число рабочих в лагере (группа "workers").
+func _get_worker_count() -> int:
+	if not is_inside_tree():
+		return 0
+	return get_tree().get_nodes_in_group(WORKERS_GROUP).size()
+
+
+## Достигнут ли лимит рабочих (Worker.MAX_WORKERS).
+func _is_worker_limit_reached() -> bool:
+	return _get_worker_count() >= Worker.MAX_WORKERS
+
+
+## Отслеживает спавн/удаление рабочих: обновляет подпись зоны "worker" и,
+## если лимит освободился, пока игрок стоит в зоне, возобновляет найм.
+func _sync_worker_label() -> void:
+	if building_name != "worker":
+		return
+	var count: int = _get_worker_count()
+	if count == _last_worker_count:
+		return
+	_last_worker_count = count
+	if _is_completed:
+		return
+	_refresh_label()
+	if _player_inside and not _is_worker_limit_reached():
+		_start_dwell()
 
 
 ## Общий счётчик построек указанного типа (для пересчёта цены).
@@ -311,6 +347,10 @@ func _on_body_exited(body: Node2D) -> void:
 func _start_dwell() -> void:
 	if _is_completed or not _player_inside:
 		return
+	# Лимит рабочих: не начинаем оплату найма, пока в лагере уже 6 рабочих.
+	if building_name == "worker" and _is_worker_limit_reached():
+		_refresh_label()
+		return
 	if _pay_timer != null and not _pay_timer.is_stopped():
 		return
 	if _delay_timer != null and _delay_timer.is_stopped():
@@ -337,6 +377,13 @@ func _on_pay_tick() -> void:
 	if not _player_inside:
 		if _pay_timer != null:
 			_pay_timer.stop()
+		return
+	# Лимит рабочих: блокируем оплату найма, пока в лагере уже 6 рабочих.
+	if building_name == "worker" and _is_worker_limit_reached():
+		if _pay_timer != null:
+			_pay_timer.stop()
+		_hide_delay_bar()
+		_refresh_label()
 		return
 	var paid_something: bool = false
 	if _paid_wood < get_wood_cost() and GameManager.spend_resources(1, 0):
@@ -415,6 +462,9 @@ func _spawn_extra_hire_if_needed() -> void:
 	if building_name != "worker":
 		return
 	if not bool(GameManager.get_modifier("double_hire", false)):
+		return
+	# Не превышаем лимит рабочих даже карточкой «Двойной наём».
+	if _is_worker_limit_reached():
 		return
 	if target_scene == null:
 		return
@@ -538,6 +588,13 @@ func _reset_progress() -> void:
 func _refresh_label() -> void:
 	if _label == null:
 		return
+	if building_name == "worker":
+		_last_worker_count = _get_worker_count()
+		if _is_worker_limit_reached():
+			# Лимит достигнут: понятная серая подпись вместо цены.
+			_label.text = "Рабочий (Макс. %d/%d)" % [Worker.MAX_WORKERS, Worker.MAX_WORKERS]
+			_label.add_theme_color_override("font_color", LABEL_COLOR_MAXED)
+			return
 	var wood_left: int = maxi(get_wood_cost() - _paid_wood, 0)
 	var scrap_left: int = maxi(get_scrap_cost() - _paid_scrap, 0)
 	var title: String = _display_name(building_name)

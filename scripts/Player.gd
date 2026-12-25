@@ -95,7 +95,7 @@ const HP_BAR_EMPTY_COLOR: Color = Color(0.9, 0.15, 0.15, 1.0)
 ## Всплывающий текст урона игрока и громкость звука автострельбы.
 const DAMAGE_TEXT_COLOR: Color = Color(1.0, 0.35, 0.3)
 const DAMAGE_TEXT_OFFSET_Y: float = -26.0
-const AUTO_FIRE_SOUND_DB: float = -10.0
+const AUTO_FIRE_SOUND_DB: float = -13.0
 ## Короткая жёлто-оранжевая вспышка света у оружия при выстреле (0.06 с, как у турели).
 const MUZZLE_LIGHT_COLOR: Color = Color(1.0, 0.82, 0.45, 1.0)
 const MUZZLE_LIGHT_ENERGY: float = 2.0

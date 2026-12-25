@@ -18,6 +18,8 @@ const STORAGE_GROUP: String = "storage"
 const NODE_GROUP_SUFFIX: String = "_node"
 ## Группа всех рабочих: по ней считается мягкое расталкивание (separation).
 const WORKERS_GROUP: String = "workers"
+## Максимальное количество рабочих в лагере (лимит найма в BuildZone и спасения).
+const MAX_WORKERS: int = 6
 ## Расталкивание: радиус действия (px), сила отталкивания (px/s) и скорость
 ## сглаживания вектора (1/с), чтобы рабочие не слипались друг в друга.
 const SEPARATION_RADIUS: float = 26.0
@@ -116,8 +118,6 @@ func _ready() -> void:
 	_approach_offset = Vector2(
 		randf_range(-APPROACH_OFFSET_RANGE, APPROACH_OFFSET_RANGE),
 		randf_range(-APPROACH_OFFSET_RANGE, APPROACH_OFFSET_RANGE))
-	# Бонус вместимости из апгрейдов (GameManager: worker_capacity_bonus).
-	max_capacity += int(GameManager.get_modifier("worker_capacity_bonus", 0))
 	_gather_timer = _setup_timer("GatherTimer", gather_interval, false, _on_gather_tick)
 	_idle_timer = _setup_timer("IdleTimer", idle_retry_time, true, _on_idle_timeout)
 	_build_shadow()
@@ -176,15 +176,22 @@ func _spawn_deliver_text(res_type: String) -> void:
 	)
 
 
+## Текущая вместимость рюкзака с учётом карточки «Большие рюкзаки»
+## (GameManager: worker_capacity_bonus). Считается на лету, чтобы карточка
+## действовала и на уже нанятых рабочих, а не только на новых.
+func get_max_capacity() -> int:
+	return max_capacity + int(GameManager.get_modifier("worker_capacity_bonus", 0))
+
+
 func is_full() -> bool:
-	return backpack.size() >= max_capacity
+	return backpack.size() >= get_max_capacity()
 
 
 # --- Состояния -------------------------------------------------------------
 
 func _process_idle() -> void:
 	velocity = Vector2.ZERO
-	if backpack.size() >= max_capacity:
+	if backpack.size() >= get_max_capacity():
 		_change_state(State.MOVE_TO_STORAGE)
 		return
 	# Ждём IdleTimer, чтобы не сканировать группы каждый кадр.
@@ -254,12 +261,12 @@ func _on_gather_tick() -> void:
 	# Кладём в рюкзак тип именно добытого узла (wood или scrap), а не job_type.
 	var res_type: String = _target_resource.get_resource_type()
 	for _i in extracted:
-		if backpack.size() >= max_capacity:
+		if backpack.size() >= get_max_capacity():
 			break
 		backpack.append(res_type)
 	_update_backpack_visuals()
 	_play_hit_animation()
-	if backpack.size() >= max_capacity:
+	if backpack.size() >= get_max_capacity():
 		_change_state(State.MOVE_TO_STORAGE)
 
 
@@ -456,10 +463,11 @@ func _update_backpack_visuals() -> void:
 	var icon_key: String = _badge_icon_key(wood_count, scrap_count)
 	if icon_key != _backpack_badge_icon_key:
 		_set_backpack_badge_icons(icon_key)
+	var capacity: int = get_max_capacity()
 	if wood_count > 0 and scrap_count > 0:
-		_backpack_badge_label.text = "%d+%d/%d" % [wood_count, scrap_count, max_capacity]
+		_backpack_badge_label.text = "%d+%d/%d" % [wood_count, scrap_count, capacity]
 	else:
-		_backpack_badge_label.text = "%d/%d" % [backpack.size(), max_capacity]
+		_backpack_badge_label.text = "%d/%d" % [backpack.size(), capacity]
 	_layout_backpack_badge()
 
 

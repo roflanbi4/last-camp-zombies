@@ -54,8 +54,8 @@ const RECOIL_DISTANCE: float = 4.0
 const RECOIL_BACK_TIME: float = 0.05
 const RECOIL_RETURN_TIME: float = 0.12
 ## Громкость звуков стрельбы турели, дБ.
-const MACHINEGUN_SOUND_DB: float = -5.0
-const FLAME_SOUND_DB: float = -7.0
+const MACHINEGUN_SOUND_DB: float = -10.0
+const FLAME_SOUND_DB: float = -14.0
 ## Короткая яркая вспышка света у дула при выстреле (PointLight2D, 0.06 сек).
 const MUZZLE_LIGHT_COLOR: Color = Color(1.0, 0.82, 0.45, 1.0)
 const MUZZLE_LIGHT_ENERGY: float = 2.0

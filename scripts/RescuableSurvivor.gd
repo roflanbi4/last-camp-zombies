@@ -11,6 +11,14 @@ extends Area2D
 const PLAYER_LAYER_BIT: int = 2
 ## Группа для стрелок-указателей HUD (объект за пределами экрана).
 const RESCUABLE_SURVIVOR_GROUP: String = "rescuable_survivor"
+## Группа всех рабочих в лагере (для проверки лимита).
+const WORKERS_GROUP: String = "workers"
+## Награда шестерёнками, если лимит рабочих уже достигнут (вместо спавна).
+const WORKER_LIMIT_GEARS_REWARD: int = 15
+## Всплывающий текст при достигнутом лимите рабочих: цвет, смещение и текст.
+const LIMIT_TEXT_COLOR: Color = Color(1.0, 0.85, 0.35)
+const LIMIT_TEXT_OFFSET_Y: float = -26.0
+const LIMIT_TEXT: String = "Лимит рабочих! +15 ⚙"
 
 @export var rescue_wood_cost: int = 10
 ## Сцена рабочего (Worker.tscn), которого получит игрок.
@@ -51,11 +59,45 @@ func _try_rescue() -> void:
 	if worker_scene == null:
 		push_warning("RescuableSurvivor: worker_scene не назначена.")
 		return
-	if not GameManager.spend_resources(rescue_wood_cost, 0):
+	if not GameManager.has_resources(rescue_wood_cost, 0):
 		return
+	# Ставим флаг ДО списания: spend_resources() эмитит resources_changed,
+	# который синхронно вызывает _try_rescue() повторно в том же кадре (до
+	# queue_free()). Без флага выживший спавнил бы несколько рабочих сразу.
 	_rescued = true
-	_spawn_worker()
+	if not GameManager.spend_resources(rescue_wood_cost, 0):
+		# Подстраховка: ресурсов не хватило — разрешаем повторную попытку.
+		_rescued = false
+		return
+	if _is_worker_limit_reached():
+		_reward_gears_for_extra_worker()
+	else:
+		_spawn_worker()
 	queue_free()
+
+
+## Сколько рабочих сейчас в лагере (группа "workers").
+func _get_worker_count() -> int:
+	if not is_inside_tree():
+		return 0
+	return get_tree().get_nodes_in_group(WORKERS_GROUP).size()
+
+
+## Достигнут ли лимит рабочих (Worker.MAX_WORKERS).
+func _is_worker_limit_reached() -> bool:
+	return _get_worker_count() >= Worker.MAX_WORKERS
+
+
+## Лимит рабочих достигнут: вместо лишнего рабочего начисляем шестерёнки
+## и показываем всплывающий текст над местом спасения.
+func _reward_gears_for_extra_worker() -> void:
+	GameManager.add_resource(GameManager.RES_GEARS, WORKER_LIMIT_GEARS_REWARD)
+	FloatingText.spawn(
+		get_parent(),
+		global_position + Vector2(0.0, LIMIT_TEXT_OFFSET_Y),
+		LIMIT_TEXT,
+		LIMIT_TEXT_COLOR
+	)
 
 
 ## Спавн рабочего на месте выжившего. Добавляем в тот же родительский узел,

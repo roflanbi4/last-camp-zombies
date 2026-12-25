@@ -18,11 +18,13 @@ extends Node
 ## Частота дискретизации генерируемых звуков, Гц (ретро-качество, малый вес).
 const MIX_RATE: int = 22050
 ## Размер пула плееров: сколько звуков может звучать одновременно.
-const PLAYER_POOL_SIZE: int = 12
+const PLAYER_POOL_SIZE: int = 8
 ## Фиксированный seed генератора шума: звуки одинаковы между запусками.
 const RNG_SEED: int = 20251223
 ## Шина Master (индекс 0) — её mute-ит YandexSDK на время рекламы.
 const MASTER_BUS_INDEX: int = 0
+## Общий ослабитель громкости всех звуков (дБ): мягче и не режет слух.
+const MASTER_VOLUME_OFFSET_DB: float = -5.0
 
 ## Металлические партиалы для звона (частоты, скорости затухания, амплитуды).
 const CLANK_FREQS: Array[float] = [740.0, 1187.0, 1723.0, 2460.0]
@@ -67,7 +69,7 @@ func play(sound_name: String, volume_db: float = 0.0, pitch_variation: float = 0
 	var player: AudioStreamPlayer = _players[_next_player]
 	_next_player = (_next_player + 1) % _players.size()
 	player.stream = stream
-	player.volume_db = volume_db
+	player.volume_db = volume_db + MASTER_VOLUME_OFFSET_DB
 	player.pitch_scale = 1.0 + _rng.randf_range(-pitch_variation, pitch_variation)
 	player.play()
 
@@ -195,7 +197,7 @@ func _make_shoot() -> AudioStreamWAV:
 	var samples: PackedFloat32Array = _alloc(0.12)
 	for i in samples.size():
 		var t: float = float(i) / float(MIX_RATE)
-		var crack: float = _noise() * exp(-t * 60.0) * 0.55
+		var crack: float = _noise() * exp(-t * 60.0) * 0.28
 		var body: float = sin(TAU * (170.0 * exp(-t * 20.0)) * t) * exp(-t * 34.0) * 0.65
 		samples[i] = crack + body
 	return _make_stream(samples)
@@ -232,11 +234,11 @@ func _make_flame() -> AudioStreamWAV:
 	var lp: float = 0.0
 	for i in samples.size():
 		var t: float = float(i) / float(MIX_RATE)
-		lp += (_noise() - lp) * 0.14
+		lp += (_noise() - lp) * 0.06
 		var attack: float = clampf(t / 0.04, 0.0, 1.0)
 		var release: float = clampf((0.42 - t) / 0.18, 0.0, 1.0)
 		var wobble: float = 0.72 + 0.28 * sin(TAU * 17.0 * t)
-		samples[i] = lp * attack * release * wobble * 2.6
+		samples[i] = lp * attack * release * wobble * 1.4
 	return _make_stream(samples)
 
 
@@ -250,8 +252,8 @@ func _make_zap() -> AudioStreamWAV:
 		if i % 48 == 0:
 			gate = 1.0 if _rng.randf() < 0.72 else 0.25
 		var env: float = exp(-t * 11.0)
-		var buzz: float = _triangle(t, 1400.0 - 3200.0 * t) * 0.45
-		var hiss: float = _noise() * 0.5
+		var buzz: float = _triangle(t, 900.0 - 3200.0 * t) * 0.45
+		var hiss: float = _noise() * 0.22
 		samples[i] = (buzz + hiss) * env * gate
 	return _make_stream(samples)
 
